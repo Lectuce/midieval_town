@@ -2,10 +2,12 @@ package repair
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
 
+	constError "cybertown/internal/game/const_error"
 	"cybertown/internal/game/storage"
 )
 
@@ -64,6 +66,17 @@ func TestRepairNeedUpgradeAndRestartPreserveSave(t *testing.T) {
 	}
 	if price != 0 {
 		t.Fatal("legacy offer changed")
+	}
+	legacy, err := GetRepairProposal(ctx, db, "town-1", "legacy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if legacy.MethodID != "" || legacy.MethodRevision != 0 || legacy.NeedRevision != 0 {
+		t.Fatalf("legacy offer was silently bound: %+v", legacy)
+	}
+	_, err = ConfirmRepairProposal(ctx, db, "town-1", "legacy", "blacksmith", legacy.Revision)
+	if !errors.Is(err, constError.ErrRepairProposalLegacy) {
+		t.Fatalf("legacy offer was not sent to explicit review: %v", err)
 	}
 }
 

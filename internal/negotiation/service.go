@@ -23,6 +23,14 @@ type Service struct {
 }
 
 func (s *Service) Run(ctx context.Context) {
+	if err := gamenegotiation.RecoverRepairExecutions(ctx, s.DB); err != nil {
+		log.Printf("repair execution recovery stopped: %v", err)
+		return
+	}
+	if err := s.processRepairExecutions(ctx); err != nil {
+		log.Printf("repair execution worker stopped: %v", err)
+		return
+	}
 	// 启动时也检查，处理上次已经接受但尚未出发的会话。
 	if err := s.startReadyMeetings(ctx); err != nil {
 		log.Printf("meeting recovery stopped: %v", err)
@@ -38,6 +46,12 @@ func (s *Service) Run(ctx context.Context) {
 			return
 
 		case <-ticker.C:
+			if err := s.processRepairExecutions(ctx); err != nil {
+				if ctx.Err() == nil {
+					log.Printf("repair execution worker stopped: %v", err)
+				}
+				return
+			}
 			err := s.processOne(ctx)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				if ctx.Err() == nil {

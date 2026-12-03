@@ -213,6 +213,9 @@ CREATE TABLE IF NOT EXISTS repair_proposals (
 
 	payer_npc_id TEXT NOT NULL,
 	worker_npc_id TEXT NOT NULL,
+	method_id TEXT,
+	method_revision INTEGER CHECK (method_revision IS NULL OR method_revision >= 1),
+	need_revision INTEGER CHECK (need_revision IS NULL OR need_revision >= 1),
 
 	price_coins INTEGER NOT NULL
 		CHECK (typeof(price_coins) = 'integer' AND price_coins >= 0),
@@ -245,6 +248,12 @@ CREATE TABLE IF NOT EXISTS repair_proposals (
 	PRIMARY KEY (world_id, id),
 
 	CHECK (payer_npc_id <> worker_npc_id),
+
+	CHECK (
+		(method_id IS NULL AND method_revision IS NULL AND need_revision IS NULL)
+		OR (method_id IS NOT NULL AND length(trim(method_id)) > 0
+			AND method_revision IS NOT NULL AND need_revision IS NOT NULL)
+	),
 
 	CHECK (
 		status NOT IN ('confirmed', 'executed')
@@ -535,6 +544,20 @@ CREATE TABLE IF NOT EXISTS negotiation_event_receipts (
         )
 );
 
+CREATE TABLE IF NOT EXISTS negotiation_repair_executions (
+    world_id TEXT NOT NULL,
+    negotiation_id TEXT NOT NULL,
+    proposal_id TEXT NOT NULL,
+    proposal_revision INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','blocked','repairing','completed')),
+    reason TEXT NOT NULL DEFAULT '',
+    job_id TEXT NOT NULL DEFAULT '',
+    attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 1),
+    PRIMARY KEY (world_id, negotiation_id),
+    FOREIGN KEY (world_id, negotiation_id) REFERENCES negotiations(world_id, id),
+    FOREIGN KEY (world_id, proposal_id) REFERENCES repair_proposals(world_id, id)
+);
+
 CREATE TABLE IF NOT EXISTS repair_needs (
     world_id TEXT NOT NULL,
     cart_id TEXT NOT NULL,
@@ -589,10 +612,65 @@ func OpenDatabase(ctx context.Context, path string) (*sql.DB, error) {
 		return nil, fmt.Errorf("create game tables: %w", err)
 	}
 
+	if err := migrateRepairProposalBindings(ctx, tx); err != nil {
+		tx.Rollback()
+		db.Close()
+		return nil, fmt.Errorf("migrate repair proposal bindings: %w", err)
+	}
+
 	if err := tx.Commit(); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("commit game tables: %w", err)
 	}
 
 	return db, nil
+}
+
+func migrateRepairProposalBindings(ctx context.Context, tx *sql.Tx) error {
+	rows, err := tx.QueryContext(ctx, `PRAGMA table_info(repair_proposals)`)
+	if err != nil {
+		return err
+	}
+
+	columns := make(map[string]bool)
+	for rows.Next() {
+		var cid, notNull, primaryKey int
+		var name, columnType string
+		var defaultValue any
+		if err := rows.Scan(
+			&cid, &name, &columnType, &notNull, &defaultValue, &primaryKey,
+		); err != nil {
+			rows.Close()
+			return err
+		}
+		columns[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+
+	statements := []struct {
+		name string
+		sql  string
+	}{
+		{"method_id", `ALTER TABLE repair_proposals ADD COLUMN method_id TEXT`},
+		{"method_revision", `ALTER TABLE repair_proposals ADD COLUMN method_revision INTEGER CHECK (method_revision IS NULL OR method_revision >= 1)`},
+		{"need_revision", `ALTER TABLE repair_proposals ADD COLUMN need_revision INTEGER CHECK (need_revision IS NULL OR need_revision >= 1)`},
+		{"payer_execution_authorized", `ALTER TABLE repair_proposals ADD COLUMN payer_execution_authorized INTEGER NOT NULL DEFAULT 0 CHECK (payer_execution_authorized IN (0,1))`},
+		{"worker_execution_authorized", `ALTER TABLE repair_proposals ADD COLUMN worker_execution_authorized INTEGER NOT NULL DEFAULT 0 CHECK (worker_execution_authorized IN (0,1))`},
+	}
+
+	for _, statement := range statements {
+		if columns[statement.name] {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, statement.sql); err != nil {
+			return err
+		}
+	}
+	return nil
 }

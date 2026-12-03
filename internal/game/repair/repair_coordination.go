@@ -98,6 +98,9 @@ func RecordRepairResponse(
 	if err != nil {
 		return RepairCoordinationEvent{}, err
 	}
+	if err := ValidateRepairProposalBinding(ctx, tx, proposal); err != nil {
+		return RepairCoordinationEvent{}, err
+	}
 
 	if err := CheckRepairNegotiation(
 		ctx, tx, worldID, proposal.CartID, "",

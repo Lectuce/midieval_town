@@ -46,12 +46,18 @@ func getReceivedRepairProposals(
 
 	// 同一次查询返回本人资金，减少额外模型轮次。
 	// 不提供铁匠或玩家的库存。
+	need, err := repair.GetRepairNeed(ctx, db, scope.WorldID, "abandoned_cart", scope.AgentID)
+	if err != nil {
+		return "", err
+	}
 	raw, err := json.Marshal(struct {
+		OwnNeed   repair.RepairNeed       `json:"own_repair_need"`
 		Source    string                  `json:"source"`
 		OwnCoins  int64                   `json:"own_coins"`
 		Proposals []repair.RepairProposal `json:"proposals"`
 	}{
-		Source:    "玩家明确转交的报价",
+		OwnNeed:   need,
+		Source:    "经玩家转交或当面出示并已记录送达的报价",
 		OwnCoins:  coins,
 		Proposals: proposals,
 	})

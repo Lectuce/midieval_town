@@ -12,6 +12,7 @@ import (
 func SetUpRousters(r *gin.Engine, db *sql.DB, g *game.Service, dialogueService *npc.DialogueService) {
 
 	r.GET("/api/player", handler.PlayerHandler(g.Actors))
+	r.GET("/api/player/memories", handler.PlayerMemoriesHandler(dialogueService.MemoryService()))
 
 	chatHandler := handler.NPCChatHandler(dialogueService)
 

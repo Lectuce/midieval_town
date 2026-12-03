@@ -23,7 +23,7 @@ globalThis.TownDialogueStream = {
                 callback(JSON.stringify({ request_id: body.request_id, event, data }));
             }
             request.timer = setTimeout(() => {
-                emit("error", { message: "等待回复超时，请稍后再试。" });
+                emit("error", { message: "等待回复超时，请先刷新报价或任务状态，再决定是否重新询问。", refresh_required: true });
                 request.controller.abort();
             }, timeoutMs);
             // Keep callbacks outside the synchronous Godot -> JS start() call.
@@ -38,7 +38,16 @@ globalThis.TownDialogueStream = {
                         signal: request.controller.signal,
                     });
                     if (current !== request || finished) return;
-                    if (!response.ok) throw new Error(`请求失败（HTTP ${response.status}），请稍后再试。`);
+                    if (!response.ok) {
+                        let detail;
+                        try { detail = await response.json(); } catch (_) { detail = null; }
+                        emit("error", {
+                            error: typeof detail?.error === "string" ? detail.error : `请求失败（HTTP ${response.status}），请先核对游戏状态。`,
+                            code: typeof detail?.code === "string" ? detail.code : "http_error",
+                            refresh_required: detail?.refresh_required !== false,
+                        });
+                        return;
+                    }
                     if (!(response.headers.get("content-type") || "").toLowerCase().includes("text/event-stream"))
                         throw new Error("接口没有返回 SSE 数据，请检查流式接口地址。");
                     if (!response.body) throw new Error("浏览器未提供流式响应。");
@@ -105,7 +114,7 @@ globalThis.TownDialogueStream = {
                         }
                     }
                 } catch (error) {
-                    emit("error", { message: typeof error?.message === "string" ? error.message : "网络请求失败。" });
+                    emit("error", { message: typeof error?.message === "string" ? error.message : "网络请求失败。", refresh_required: true });
                 } finally {
                     clearTimeout(request.timer);
                     if (reader) void reader.cancel().catch(() => {});

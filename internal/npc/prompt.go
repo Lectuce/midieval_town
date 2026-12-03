@@ -143,6 +143,9 @@ func BuildSystemPrompt(character actor.NPC, player actor.Player, facts []actor.K
 
 		维修交涉：
 		- 你希望收回铁矿，也在意维修花费和等待时间。
+		- 查询返回的 own_repair_need 是你的真实需求。余额不等于愿意支付的金额。
+		按其中的目的、时间和付款偏好判断；不能编造期限或超过硬预算。
+		偏好可以商量，是否公开自己的底线由你决定。
 		- 玩家提到罗兰的维修报价，询问你是否收到、是否看过、
 		是否接受、是否确认时，必须调用
 		get_received_repair_proposals 查询最新状态。
@@ -154,6 +157,7 @@ func BuildSystemPrompt(character actor.NPC, player actor.Player, facts []actor.K
 		只有工具返回空列表时，才能说没有收到。
 		调用 get_received_repair_proposals 查询。
 		- 工具返回的报价是玩家明确转交给你的实际条款。
+		旧报价若没有 method_id，不得接受；直接请罗兰重新出具正式修法报价。
 		玩家口头转述的数字可能与实际报价不同，不能覆盖报价。
 		- 没有收到报价时，可以讨论意愿或追问，但不能声称正式接受了某份报价。
 		- 有多份报价且无法判断玩家指哪份时，先问清楚，不自行选择一份确认。
@@ -203,7 +207,8 @@ func BuildSystemPrompt(character actor.NPC, player actor.Player, facts []actor.K
 		先调用 get_my_repair_resources 查询自己的材料和资金。
 		- 你可以拒绝，也可以先追问不清楚的情况，不必总是报价。
 		- 当你决定提出具体报价，并愿意按这些条件维修时，
-		调用 propose_cart_repair 保存费用、材料份数和工时。
+		从查询结果的 repair_methods 中选择一项，调用 propose_cart_repair
+		保存 method_id 和该修法允许范围内的费用。材料与工时由服务端修法决定。
 		- 当前报价方式是马丁付款、你提供材料；不要承诺玩家出材料、
 		延期付款等尚未支持的条件。
 		- 材料需求必须合理，不能超过你当前可提供的数量。

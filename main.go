@@ -8,6 +8,7 @@ import (
 	"cybertown/internal/game"
 	"cybertown/internal/game/actor"
 	"cybertown/internal/game/inventory"
+	"cybertown/internal/game/memory"
 	gamenegotiation "cybertown/internal/game/negotiation"
 	"cybertown/internal/game/repair"
 	"cybertown/internal/game/storage"
@@ -180,16 +181,28 @@ func main() {
 		log.Fatalf("load meeting route: %v", err)
 	}
 
+	chatConfig, err := agentconfig.GameEngineConfig([]string{"npc"}, 512, 3, 45*time.Second)
+	if err != nil {
+		log.Fatal(err)
+	}
+	directorConfig, err := agentconfig.GameEngineConfig([]string{"director"}, 1024, 1, 30*time.Second)
+	if err != nil {
+		log.Fatal(err)
+	}
+	meetingConfig, err := agentconfig.GameEngineConfig([]string{"negotiation_invitation", "negotiation_discussion"}, 1024, 1, 30*time.Second)
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, c := range []engine.Config{chatConfig, directorConfig, meetingConfig} {
+		for task, route := range c.Routes {
+			log.Printf("model route task=%s primary=%s fallback=%s", task, route.Model, route.Fallback)
+		}
+	}
 	npcEngine, err := engine.New(
 		&engine.LLM{
 			Client: &agentconfig.Client,
 		},
-		engine.Config{
-			Model:       agentconfig.PRIMARY_MODEL,
-			MaxTokens:   512,
-			MaxRounds:   3,
-			TurnTimeout: 45 * time.Second,
-		},
+		chatConfig,
 		engine.ToolDefinitions,
 		map[string]map[string]engine.ToolHandler{
 			"npc": npc.BuildToolHandlers(db),
@@ -198,27 +211,28 @@ func main() {
 	if err != nil {
 		log.Fatalf("create NPC engine: %v", err)
 	}
+	npcAgent := &npc.Agent{Engine: npcEngine}
 	dialogueService, err := npc.NewDialogueService(
 		ctx,
 		db,
-		&npc.Agent{
-			Engine: npcEngine,
-		},
+		npcAgent,
 	)
 	if err != nil {
 		log.Fatalf("create dialogue service: %v", err)
 	}
+	memoryService, closeMemory, err := memory.NewFromEnv(ctx, db)
+	if err != nil {
+		log.Fatalf("create game memory: %v", err)
+	}
+	defer closeMemory()
+	npcAgent.Memory = memoryService
+	log.Printf("game long-term memory ready vector_enabled=%t", memoryService.Index != nil)
 
 	directorEngine, err := engine.New(
 		&engine.LLM{
 			Client: &agentconfig.Client,
 		},
-		engine.Config{
-			Model:       agentconfig.PRIMARY_MODEL,
-			MaxTokens:   1024,
-			MaxRounds:   1,
-			TurnTimeout: 30 * time.Second,
-		},
+		directorConfig,
 		map[string][]anthropic.ToolUnionParam{
 			"director": {},
 		},
@@ -234,12 +248,7 @@ func main() {
 		&engine.LLM{
 			Client: &agentconfig.Client,
 		},
-		engine.Config{
-			Model:       agentconfig.PRIMARY_MODEL,
-			MaxTokens:   1024,
-			MaxRounds:   1,
-			TurnTimeout: 30 * time.Second,
-		},
+		meetingConfig,
 		map[string][]anthropic.ToolUnionParam{
 			"negotiation_invitation": {},
 			"negotiation_discussion": {},
@@ -254,6 +263,8 @@ func main() {
 	}
 
 	workerCtx, stopWorker := context.WithCancel(context.Background())
+	memoryDone := make(chan struct{})
+	go func() { defer close(memoryDone); memoryService.Run(workerCtx) }()
 
 	recoverCtx, cancelRecovery := context.WithTimeout(
 		workerCtx,
@@ -288,6 +299,7 @@ func main() {
 		DB: db,
 		Agent: &npc.Agent{
 			Engine: invitationEngine,
+			Memory: memoryService,
 		},
 		Director:     directorService,
 		MeetingRoute: meetingRoute,
@@ -316,6 +328,7 @@ func main() {
 		<-workerDone
 		<-negotiationDone
 		<-movementDone
+		<-memoryDone
 	}()
 
 	r := gin.Default()

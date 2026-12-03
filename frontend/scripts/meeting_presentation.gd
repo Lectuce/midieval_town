@@ -1,0 +1,114 @@
+extends RefCounted
+
+# Only present public snapshots; never infer execution from an agreement.
+static func actor_name(actor: String) -> String:
+	return str({"merchant": "马丁", "blacksmith": "罗兰", "player-1": "你",
+		"game_service": "会面安排"}.get(actor, "参与者"))
+
+
+static func method_name(card: Dictionary) -> String:
+	return str({"replace_parts": "更换损坏部件", "reuse_parts": "整修旧件"}.get(
+		str(card.get("method_id", "")), "旧报价，修法需重新确认"))
+
+
+static func game_time(value: String) -> String:
+	# These are world dates, not the browser's real-world clock or timezone.
+	return value.replace("T", " ").trim_suffix("Z").left(16)
+
+
+static func execution_text(execution: Dictionary) -> String:
+	var state := str(execution.get("status", ""))
+	var heading := str({
+		"pending": "双方已同意 · 等待开工核验",
+		"repairing": "正在维修 · 已付款并消耗材料",
+		"completed": "维修完成",
+		"blocked": "协议已成立 · 执行受阻"
+	}.get(state, "维修状态待查询"))
+	var detail := str(execution.get("message", ""))
+	if state == "blocked" and not detail.is_empty():
+		heading += "\n" + detail
+	var finish := str(execution.get("finish_at", ""))
+	if state == "repairing" and not finish.is_empty():
+		heading += "\n预计完成：%s（游戏时间）" % game_time(finish)
+	elif state == "completed" and not finish.is_empty():
+		heading += "\n完成于：%s（游戏时间）" % game_time(finish)
+	return heading
+
+
+static func proposal_text(card: Dictionary) -> String:
+	if card.is_empty():
+		return "暂无维修报价。"
+	var state := str(card.get("status", ""))
+	var status_text := "等待罗兰确认"
+	if state == "cancelled":
+		status_text = "这份报价已取消，请查看最新报价"
+	elif state == "confirmed":
+		status_text = "双方已确认 · 开工状态待查询"
+	elif state == "executed":
+		status_text = "已执行 · 维修进度待查询"
+	elif bool(card.get("delivered", false)):
+		status_text = "马丁已收到 · 尚未同意"
+	elif bool(card.get("worker_confirmed", false)):
+		status_text = "罗兰已确认 · 尚未转交"
+	var execution = card.get("execution")
+	if execution is Dictionary and str(execution.get("proposal_id", "")) == str(card.get("id", "")):
+		status_text = execution_text(execution)
+	return ("%s｜马丁付款，罗兰供料\n工钱 %d 枚钱币 · 材料 %d 份 · 工时 %d 分钟\n%s" % [
+		method_name(card), int(card.get("price_coins", 0)), int(card.get("material_count", 0)),
+		int(card.get("duration_minutes", 0)), status_text])
+
+
+static func session_text(session: Dictionary) -> String:
+	if session.is_empty():
+		return "发出邀请后，由马丁和罗兰决定是否赴约。"
+	var state := str(session.get("status", ""))
+	var execution = session.get("execution")
+	if state == "agreed" and execution is Dictionary:
+		return execution_text(execution)
+	var text := str({"inviting": "正在等待双方回应", "travelling": "双方正在赶往会面地点",
+		"discussing": "双方正在商量", "agreed": "双方已同意 · 开工状态待查询",
+		"blocked": "本次商量未达成协议", "cancelled": "会面已取消", "failed": "本次协商中断"}.get(state, "正在查询会面"))
+	if state == "discussing":
+		var actor := str(session.get("next_actor_id", ""))
+		text += "\n" + ("等待%s回应" % actor_name(actor) if actor in ["merchant", "blacksmith"] else "正在安排下一次交谈")
+	elif state in ["blocked", "failed", "cancelled"]:
+		var reason := str(session.get("end_reason", ""))
+		if not reason.is_empty():
+			text += "\n" + reason
+	return text
+
+
+static func transcript(messages: Array) -> String:
+	var by_id := {}
+	for value in messages:
+		if value is Dictionary and not str(value.get("event_id", "")).is_empty():
+			by_id[str(value["event_id"])] = str(value.get("speech", ""))
+	var seen := {}
+	var lines := PackedStringArray()
+	for value in messages:
+		if not value is Dictionary:
+			continue
+		var id := str(value.get("event_id", ""))
+		var speech := str(value.get("speech", "")).strip_edges()
+		if speech.is_empty() or (not id.is_empty() and seen.has(id)):
+			continue
+		seen[id] = true
+		var reply := str(value.get("reply_to_event_id", ""))
+		var line := actor_name(str(value.get("actor", "")))
+		if by_id.has(reply):
+			var question := str(by_id[reply]).replace("\n", " ")
+			line += "（回应：%s）" % (question.left(40) + "…" if question.length() > 40 else question)
+		lines.append(line + "：\n" + speech)
+	return "\n\n".join(lines)
+
+
+static func update_transcript(label: RichTextLabel, content: String) -> void:
+	if label.text == content:
+		return
+	var scroll := label.get_v_scroll_bar()
+	var old_position := scroll.value
+	var follow := label.text.is_empty() or scroll.value >= scroll.max_value - scroll.page - 8
+	label.scroll_following = follow
+	label.text = content
+	if not follow:
+		scroll.set_deferred("value", old_position)

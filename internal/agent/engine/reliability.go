@@ -1,0 +1,282 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"strings"
+	"time"
+
+	"github.com/anthropics/anthropic-sdk-go"
+)
+
+// Failure contains safe diagnostics; provider bodies and credentials never reach
+// the player. Effects means tools were invoked, not that every tool succeeded.
+type Failure struct {
+	Code    string
+	Partial bool
+	Effects bool
+	Cause   error
+}
+
+func (f *Failure) Error() string { return "model turn failed: " + f.Code }
+func (f *Failure) Unwrap() error { return f.Cause }
+func (f *Failure) PlayerMessage() string {
+	if f.Effects {
+		return "回复未完成；本轮已调用过游戏工具，请先刷新报价、任务或背包确认结果，勿直接重复提交。"
+	}
+	if f.Partial {
+		return "回复中途断开，以上片段不作为完整答复。请稍后重新询问。"
+	}
+	switch f.Code {
+	case "configuration":
+		return "对话服务配置有误，暂时无法回复。其他游戏操作仍可使用。"
+	case "invalid_output":
+		return "尚未取得有效回复，本轮没有形成角色决定。请稍后再试。"
+	default:
+		return "对话服务暂时不可用，本轮没有取得完整回复。请稍后再试。"
+	}
+}
+
+type breakerState struct {
+	failures int
+	until    time.Time
+	probing  bool
+}
+
+func (e *Engine) allowModel(name string) bool {
+	e.breakerMu.Lock()
+	defer e.breakerMu.Unlock()
+	b := e.breakers[name]
+	if b.until.IsZero() {
+		return true
+	}
+	if time.Now().Before(b.until) || b.probing {
+		return false
+	}
+	b.probing = true
+	e.breakers[name] = b
+	return true
+}
+func (e *Engine) recordModel(name string, failed bool) {
+	e.breakerMu.Lock()
+	defer e.breakerMu.Unlock()
+	if !failed {
+		delete(e.breakers, name)
+		return
+	}
+	b := e.breakers[name]
+	b.failures++
+	b.probing = false
+	if b.failures >= e.config.CircuitFailures {
+		b.until = time.Now().Add(e.config.CircuitCooldown)
+	}
+	e.breakers[name] = b
+}
+
+func (e *Engine) releaseProbe(name string) {
+	e.breakerMu.Lock()
+	defer e.breakerMu.Unlock()
+	if b, ok := e.breakers[name]; ok {
+		b.probing = false
+		e.breakers[name] = b
+	}
+}
+
+type turnBudget struct {
+	calls    int
+	exposed  bool
+	tools    bool
+	fallback bool
+}
+type invalidOutput struct{}
+
+func (invalidOutput) Error() string { return "invalid or incomplete model output" }
+
+func classify(err error) (code string, retry bool, switchModel bool) {
+	var invalid invalidOutput
+	if errors.As(err, &invalid) {
+		return "invalid_output", false, true
+	}
+	if errors.Is(err, context.Canceled) {
+		return "cancelled", false, false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "timeout", true, true
+	}
+	var api *anthropic.Error
+	if errors.As(err, &api) {
+		if api.StatusCode == 400 || api.StatusCode == 401 || api.StatusCode == 403 {
+			return "configuration", false, false
+		}
+		switch string(api.Type()) {
+		case "overloaded_error", "api_error":
+			return "unavailable", true, true
+		case "rate_limit_error":
+			return "rate_limited", true, true
+		}
+		switch {
+		case api.StatusCode == 429:
+			return "rate_limited", true, true
+		case api.StatusCode == 408 || api.StatusCode >= 500:
+			return "unavailable", true, true
+		case api.StatusCode == 404:
+			return "model_unavailable", false, true
+		default:
+			return "configuration", false, false
+		}
+	}
+	var ne net.Error
+	if errors.As(err, &ne) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return "unavailable", true, true
+	}
+	// Unknown/local errors do not trigger speculative retries.
+	return "configuration", false, false
+}
+
+func responseText(r *anthropic.Message) string {
+	var parts []string
+	for _, b := range r.Content {
+		if b.Type == "text" && b.Text != "" {
+			parts = append(parts, strings.TrimSpace(b.Text))
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func (e *Engine) generate(ctx context.Context, req TurnRequest, p anthropic.MessageNewParams, b *turnBudget) (*anthropic.Message, error) {
+	route := ModelRoute{Model: e.config.Model, Fallback: e.config.FallbackModel}
+	if r, ok := e.config.Routes[req.ToolSet]; ok {
+		route = r
+	}
+	names := []string{route.Model}
+	if route.Fallback != "" && route.Fallback != route.Model {
+		names = append(names, route.Fallback)
+	}
+	if b.fallback && len(names) > 1 {
+		names = names[1:]
+	}
+	var last error
+	code := "unavailable"
+	fail := func() *Failure { return &Failure{Code: code, Partial: b.exposed, Effects: b.tools, Cause: last} }
+	for index, name := range names {
+		if !e.allowModel(name) {
+			continue
+		}
+		for attempt := 0; attempt <= e.config.MaxModelRetries; attempt++ {
+			if ctx.Err() != nil {
+				last = ctx.Err()
+				code, _, _ = classify(last)
+				e.releaseProbe(name)
+				return nil, fail()
+			}
+			if b.calls >= e.config.MaxModelCalls {
+				code = "budget_exhausted"
+				e.releaseProbe(name)
+				return nil, fail()
+			}
+			b.calls++
+			callCtx, cancel := context.WithCancel(ctx)
+			if e.config.AttemptTimeout > 0 {
+				cancel()
+				callCtx, cancel = context.WithTimeout(ctx, e.config.AttemptTimeout)
+			}
+			p.Model = name
+			started := time.Now()
+			var result *anthropic.Message
+			var err error
+			var callbackErr error
+			if req.OnText != nil {
+				stream, ok := e.model.(StreamingModel)
+				if !ok {
+					err = fmt.Errorf("model does not support streaming")
+				} else {
+					result, err = stream.GenerateStream(callCtx, p, func(text string) error {
+						if text != "" {
+							b.exposed = true
+						}
+						callbackErr = req.OnText(text)
+						return callbackErr
+					})
+				}
+			} else {
+				result, err = e.model.Generate(callCtx, p)
+			}
+			if err == nil && callCtx.Err() != nil {
+				err = callCtx.Err()
+			}
+			cancel()
+			if err == nil {
+				if result == nil {
+					err = invalidOutput{}
+				} else if result.StopReason != anthropic.StopReasonToolUse {
+					text := responseText(result)
+					if result.StopReason != anthropic.StopReasonEndTurn || text == "" {
+						err = invalidOutput{}
+					}
+					if err == nil && req.ValidateText != nil && req.ValidateText(text) != nil {
+						err = invalidOutput{}
+					}
+				} else {
+					// Validate shape before any tool handler can execute.
+					found := false
+					for _, block := range result.Content {
+						if block.Type == "tool_use" {
+							found = true
+						}
+					}
+					if !found || len(p.Tools) == 0 {
+						err = invalidOutput{}
+					}
+				}
+			}
+			if err == nil {
+				e.recordModel(name, false)
+				if index > 0 {
+					b.fallback = true
+				}
+				log.Printf("model call task=%s turn=%s model=%s attempt=%d elapsed=%s outcome=ok", req.ToolSet, req.Scope.TurnID, name, b.calls, time.Since(started))
+				return result, nil
+			}
+			last = err
+			var retry, switchable bool
+			code, retry, switchable = classify(err)
+			if callbackErr != nil {
+				code = "client_disconnected"
+				retry = false
+				switchable = false
+			}
+			if ctx.Err() != nil {
+				last = ctx.Err()
+				code, _, _ = classify(last)
+				retry = false
+				switchable = false
+			}
+			if callbackErr != nil || ctx.Err() != nil {
+				e.releaseProbe(name)
+			} else {
+				e.recordModel(name, retry || switchable)
+			}
+			log.Printf("model call task=%s turn=%s model=%s attempt=%d elapsed=%s outcome=%s partial=%t tools=%t", req.ToolSet, req.Scope.TurnID, name, b.calls, time.Since(started), code, b.exposed, b.tools)
+			if b.exposed || !switchable {
+				return nil, fail()
+			}
+			if !retry || attempt == e.config.MaxModelRetries {
+				break
+			}
+			timer := time.NewTimer(e.config.RetryBaseDelay * time.Duration(1<<attempt))
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				last = ctx.Err()
+				code, _, _ = classify(last)
+				return nil, fail()
+			case <-timer.C:
+			}
+		}
+	}
+	return nil, fail()
+}

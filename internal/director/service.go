@@ -92,7 +92,7 @@ func (s *Service) processOne(ctx context.Context) (resultErr error) {
 			s.DB,
 			event,
 			"failed",
-			"本次导演处理失败，未自动重试",
+			"本次导演调用未取得有效计划，停止自动协调，未替角色同意",
 		)
 		if saveErr != nil {
 			log.Printf(
@@ -161,34 +161,15 @@ func (s *Service) processOne(ctx context.Context) (resultErr error) {
 		SystemPrompt: systemPrompt,
 		Input:        string(input),
 		ToolSet:      "director",
+		ValidateText: func(text string) error { _, err := decodePlan(text); return err },
 	})
 	if err != nil {
 		return err
 	}
 
-	var plan Plan
-
-	decoder := json.NewDecoder(strings.NewReader(result.Text))
-	decoder.DisallowUnknownFields()
-
-	if err := decoder.Decode(&plan); err != nil {
-		return fmt.Errorf("decode director plan: %w", err)
-	}
-
-	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
-		return fmt.Errorf("director returned extra content")
-	}
-
-	if plan.Action != "deliver_revision_request" &&
-		plan.Action != "wait" {
-		return fmt.Errorf("director returned unsupported action")
-	}
-
-	plan.Reason = strings.TrimSpace(plan.Reason)
-	if plan.Reason == "" || !utf8.ValidString(plan.Reason) ||
-		utf8.RuneCountInString(plan.Reason) > 256 {
-		return fmt.Errorf("director returned invalid reason")
+	plan, err := decodePlan(result.Text)
+	if err != nil {
+		return err
 	}
 
 	status, err := repair.FinishRepairCoordination(
@@ -208,4 +189,22 @@ func (s *Service) processOne(ctx context.Context) (resultErr error) {
 	)
 
 	return nil
+}
+
+func decodePlan(text string) (Plan, error) {
+	var p Plan
+	d := json.NewDecoder(strings.NewReader(text))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&p); err != nil {
+		return p, fmt.Errorf("invalid director JSON")
+	}
+	var extra any
+	if d.Decode(&extra) != io.EOF {
+		return p, fmt.Errorf("extra director content")
+	}
+	p.Reason = strings.TrimSpace(p.Reason)
+	if (p.Action != "deliver_revision_request" && p.Action != "wait") || p.Reason == "" || !utf8.ValidString(p.Reason) || utf8.RuneCountInString(p.Reason) > 256 {
+		return p, fmt.Errorf("invalid director plan")
+	}
+	return p, nil
 }

@@ -1,5 +1,7 @@
 extends AcceptDialog
 
+const Presentation = preload("res://scripts/meeting_presentation.gd")
+
 signal snapshot_received(session: Dictionary)
 
 var _base_url := ""
@@ -7,6 +9,8 @@ var _session_id := ""
 
 var _status: Label
 var _text: RichTextLabel
+var _terms: Label
+var _revision := -1
 var _timer: Timer
 var _request: HTTPRequest
 
@@ -19,13 +23,25 @@ func _ready() -> void:
 	min_size = Vector2i(300, 260)
 	get_ok_button().text = "关闭查看"
 
+	# Wrapped headers must never enlarge the dialog beyond the viewport.
+	# The outer scroll also handles long execution failure explanations.
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	add_child(scroll)
 	var column := VBoxContainer.new()
+	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	column.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	column.add_theme_constant_override("separation", 12)
-	add_child(column)
+	scroll.add_child(column)
 
 	_status = Label.new()
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	column.add_child(_status)
+	_status.add_theme_color_override("font_color", Color("edcf89"))
+	_terms = Label.new()
+	_terms.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_terms.add_theme_font_size_override("font_size", 15)
+	column.add_child(_terms)
 
 	_text = RichTextLabel.new()
 	_text.bbcode_enabled = false
@@ -35,7 +51,7 @@ func _ready() -> void:
 	_text.custom_minimum_size.y = 140
 	_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_text.add_theme_font_size_override("normal_font_size", 20)
+	_text.add_theme_font_size_override("normal_font_size", 17)
 	column.add_child(_text)
 
 	_timer = Timer.new()
@@ -51,10 +67,12 @@ func open_view(base_url: String, session_id: String = "") -> void:
 
 	_base_url = base_url.trim_suffix("/")
 	_session_id = session_id
+	_revision = -1
 	_status.text = "正在读取会面记录…"
+	_terms.text = ""
 	_text.text = ""
 
-	popup_centered_clamped(Vector2i(760, 480), 0.9)
+	popup_centered_clamped(Vector2i(720, 440), 0.9)
 
 	_timer.start()
 	_poll()
@@ -174,56 +192,26 @@ func _on_completed(
 	_session_id = returned_id
 
 	if not session.has("messages") or not session["messages"] is Array:
-		_status.text = "接口只返回了状态，没有返回 messages；请检查后端版本。"
+		_status.text = "暂未取得完整交谈记录，请稍后重试。"
 		return
 
+	if int(session.get("revision", 0)) < _revision:
+		return
+	_revision = int(session.get("revision", 0))
 	_show_session(session)
 	snapshot_received.emit(session)
 
 
 func _show_session(session: Dictionary) -> void:
 	var state := str(session.get("status", ""))
-	var descriptions := {
-		"inviting": "正在邀请双方。",
-		"travelling": "双方正在前往会面地点。",
-		"discussing": "双方正在商量。",
-		"agreed": "双方已经同意报价。",
-		"blocked": "本次商量没有达成协议。",
-		"cancelled": "本次会面已取消。",
-		"failed": "本次协商处理失败。"
-	}
-
-	var status_text := str(descriptions.get(state, state))
-	var reason := str(session.get("end_reason", ""))
-	if not reason.is_empty():
-		status_text += "\n" + reason
-
-	var actor := str(session.get("next_actor_id", ""))
-	if state == "discussing" and not actor.is_empty():
-		status_text += "\n等待%s回应。" % _actor_name(actor)
-
-	_status.text = status_text
-
-	var messages: Array = session["messages"]
-	var lines := PackedStringArray()
-
-	for value in messages:
-		if not value is Dictionary:
-			continue
-
-		var speech := str(value.get("speech", "")).strip_edges()
-		if speech.is_empty():
-			continue
-
-		lines.append(
-			_actor_name(str(value.get("actor", ""))) + "：" + speech
-		)
-
-		var issue := str(value.get("reason", "")).strip_edges()
-		if not issue.is_empty() and issue != speech:
-			lines.append("公开说明：" + issue)
-
-	var content := "\n\n".join(lines)
+	_status.text = Presentation.session_text(session)
+	var proposal = session.get("proposal")
+	_terms.text = ""
+	if proposal is Dictionary:
+		_terms.text = "%s · 工钱 %d 枚钱币 · 材料 %d 份 · 工时 %d 分钟" % [
+			Presentation.method_name(proposal), int(proposal.get("price_coins", 0)),
+			int(proposal.get("material_count", 0)), int(proposal.get("duration_minutes", 0))]
+	var content: String = Presentation.transcript(session.get("messages", []))
 
 	if content.is_empty():
 		if state in ["inviting", "travelling"]:
@@ -233,18 +221,7 @@ func _show_session(session: Dictionary) -> void:
 		else:
 			content = "这场会面没有可显示的公开发言。"
 
-	# 内容没有变化时，不反复重置文本和滚动位置。
-	if _text.text != content:
-		_text.text = content
-
-
-func _actor_name(actor: String) -> String:
-	return str({
-		"merchant": "马丁",
-		"blacksmith": "罗兰",
-		"player-1": "你",
-		"game_service": "会面"
-	}.get(actor, actor))
+	Presentation.update_transcript(_text, content)
 
 
 func _exit_tree() -> void:

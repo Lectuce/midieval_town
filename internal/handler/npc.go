@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"cybertown/internal/agent/engine"
 	"cybertown/internal/npc"
 	"database/sql"
 	"encoding/json"
@@ -47,7 +48,7 @@ func NPCChatHandler(dialogueService *npc.DialogueService) gin.HandlerFunc {
 
 		if tooSoon {
 			c.JSON(http.StatusTooManyRequests, gin.H{
-				"error": "please wait before sending another message",
+				"error": "发送太快，请稍候再试。",
 			})
 			return
 		}
@@ -112,13 +113,11 @@ func NPCChatHandler(dialogueService *npc.DialogueService) gin.HandlerFunc {
 
 		if err != nil {
 			// 已经开始发送流，就不能再切换成普通 JSON 错误响应。
+			payload := dialogueFailurePayload(err, body.RequestID)
 			if streamStarted {
 				log.Printf("NPC stream failed: %v", err)
 
-				sendErr := sendEvent("error", gin.H{
-					"request_id": body.RequestID,
-					"error":      "NPC dialogue failed",
-				})
+				sendErr := sendEvent("error", payload)
 				if sendErr != nil {
 					log.Printf("send stream error event: %v", sendErr)
 				}
@@ -127,6 +126,11 @@ func NPCChatHandler(dialogueService *npc.DialogueService) gin.HandlerFunc {
 			}
 
 			switch {
+			case errors.Is(err, npc.ErrRequestIncomplete):
+				c.JSON(http.StatusConflict, payload)
+			case isModelFailure(err):
+				c.Header("Retry-After", "30")
+				c.JSON(http.StatusServiceUnavailable, payload)
 			case errors.Is(err, npc.ErrInvalidRequest),
 				errors.Is(err, npc.ErrInvalidMessage):
 				c.JSON(http.StatusBadRequest, gin.H{
@@ -151,9 +155,7 @@ func NPCChatHandler(dialogueService *npc.DialogueService) gin.HandlerFunc {
 
 			default:
 				log.Printf("NPC chat failed: %v", err)
-				c.JSON(http.StatusInternalServerError, gin.H{
-					"error": "NPC dialogue failed",
-				})
+				c.JSON(http.StatusInternalServerError, payload)
 			}
 			return
 		}
@@ -171,4 +173,22 @@ func NPCChatHandler(dialogueService *npc.DialogueService) gin.HandlerFunc {
 
 	}
 
+}
+
+func isModelFailure(err error) bool { var f *engine.Failure; return errors.As(err, &f) }
+
+func dialogueFailurePayload(err error, requestID string) gin.H {
+	p := gin.H{"request_id": requestID, "error": "本轮回复未完成，请先刷新游戏状态，再决定是否重新询问。", "code": "dialogue_incomplete", "refresh_required": true}
+	var f *engine.Failure
+	if errors.As(err, &f) {
+		p["error"] = f.PlayerMessage()
+		p["code"] = f.Code
+		p["partial"] = f.Partial
+		p["refresh_required"] = f.Effects
+	}
+	if errors.Is(err, npc.ErrRequestIncomplete) {
+		p["code"] = "request_incomplete"
+		p["error"] = "这条请求已经处理过但未完成，不能自动重复执行。请刷新游戏状态后重新询问。"
+	}
+	return p
 }

@@ -3,6 +3,7 @@ package npc
 import (
 	"context"
 	"cybertown/internal/game/actor"
+	"cybertown/internal/game/memory"
 	"cybertown/internal/game/repair"
 	"database/sql"
 	"encoding/json"
@@ -16,11 +17,12 @@ import (
 )
 
 var (
-	ErrInvalidMessage  = errors.New("invalid message")
-	ErrInvalidRequest  = errors.New("invalid chat request")
-	ErrDialogueBusy    = errors.New("dialogue is busy")
-	ErrRequestConflict = errors.New("request id reused with different message")
-	ErrPlayerInactive  = errors.New("player is not active")
+	ErrInvalidMessage    = errors.New("invalid message")
+	ErrInvalidRequest    = errors.New("invalid chat request")
+	ErrDialogueBusy      = errors.New("dialogue is busy")
+	ErrRequestConflict   = errors.New("request id reused with different message")
+	ErrPlayerInactive    = errors.New("player is not active")
+	ErrRequestIncomplete = errors.New("this request was already attempted; refresh game state before starting another request")
 )
 
 // 玩家这次要和谁对话
@@ -55,6 +57,13 @@ type DialogueService struct {
 	conversations sync.Map
 }
 
+func (s *DialogueService) MemoryService() *memory.Service {
+	if s == nil || s.agent == nil {
+		return nil
+	}
+	return s.agent.Memory
+}
+
 func NewDialogueService(ctx context.Context, db *sql.DB, agent *Agent) (*DialogueService, error) {
 	if db == nil {
 		return nil, fmt.Errorf("database is required")
@@ -87,6 +96,14 @@ func NewDialogueService(ctx context.Context, db *sql.DB, agent *Agent) (*Dialogu
 	`)
 	if err != nil {
 		return nil, fmt.Errorf("create dialogue table: %w", err)
+	}
+	_, err = db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS npc_dialogue_attempts (
+	 world_id TEXT NOT NULL,player_id TEXT NOT NULL,npc_id TEXT NOT NULL,request_id TEXT NOT NULL,input TEXT NOT NULL,
+	 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	 PRIMARY KEY(world_id,player_id,npc_id,request_id)
+	)`)
+	if err != nil {
+		return nil, fmt.Errorf("create dialogue attempt table: %w", err)
 	}
 
 	return &DialogueService{
@@ -261,6 +278,11 @@ func (s *DialogueService) Chat(
 	}
 
 	facts = append(facts, repairFacts...)
+	// Durable reservation precedes every model/tool call. A failed or crashed
+	// turn cannot replay side effects when the client reuses its request ID.
+	if err := s.reserveRequest(ctx, req); err != nil {
+		return ChatResponse{}, err
+	}
 
 	result, err := s.agent.Reply(ctx, character, player, facts, history, req, onText)
 	if err != nil {
@@ -317,4 +339,26 @@ func (s *DialogueService) Chat(
 	}
 
 	return response, nil
+}
+
+func (s *DialogueService) reserveRequest(ctx context.Context, req ChatRequest) error {
+	result, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO npc_dialogue_attempts(world_id,player_id,npc_id,request_id,input) VALUES(?,?,?,?,?)`, req.WorldID, req.PlayerID, req.NPCID, req.RequestID, req.Message)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 1 {
+		return nil
+	}
+	var input string
+	if err := s.db.QueryRowContext(ctx, `SELECT input FROM npc_dialogue_attempts WHERE world_id=? AND player_id=? AND npc_id=? AND request_id=?`, req.WorldID, req.PlayerID, req.NPCID, req.RequestID).Scan(&input); err != nil {
+		return err
+	}
+	if input != req.Message {
+		return ErrRequestConflict
+	}
+	return ErrRequestIncomplete
 }

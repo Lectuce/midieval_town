@@ -14,8 +14,9 @@ import (
 )
 
 var (
-	ErrDiscussionState = errors.New("会面、角色或报价状态已经变化")
-	ErrDiscussionInput = errors.New("协商输入不合法")
+	ErrDiscussionState          = errors.New("会面、角色或报价状态已经变化")
+	ErrDiscussionLegacyProposal = errors.New("旧报价缺少正式修法，需要重新出具")
+	ErrDiscussionInput          = errors.New("协商输入不合法")
 )
 
 const (
@@ -30,25 +31,36 @@ const (
 )
 
 type DiscussionTerms struct {
-	PriceCoins      int64 `json:"price_coins"`
-	MaterialCount   int64 `json:"material_count"`
-	DurationMinutes int64 `json:"duration_minutes"`
+	MethodID        string `json:"method_id"`
+	MethodRevision  int64  `json:"method_revision"`
+	NeedRevision    int64  `json:"need_revision"`
+	PriceCoins      int64  `json:"price_coins"`
+	MaterialCount   int64  `json:"material_count"`
+	DurationMinutes int64  `json:"duration_minutes"`
 }
 
 type DiscussionDecision struct {
-	Action string `json:"action"`
-	Speech string `json:"speech"`
-	Topic  string `json:"topic"`
-	Reason string `json:"reason"`
-	Target string `json:"target"`
+	SourceEventID    string   `json:"source_event_id,omitempty"`
+	EvidenceEventIDs []string `json:"evidence_event_ids,omitempty"`
+	Goal             string   `json:"goal,omitempty"`
+	ReplyToEventID   string   `json:"reply_to_event_id,omitempty"`
+	Question         string   `json:"question,omitempty"`
+	Purpose          string   `json:"purpose,omitempty"`
+	Disclose         []string `json:"disclose,omitempty"`
+	Action           string   `json:"action"`
+	Speech           string   `json:"speech"`
+	Topic            string   `json:"topic"`
+	Reason           string   `json:"reason"`
+	Target           string   `json:"target"`
 
 	Terms *DiscussionTerms `json:"terms"`
 }
 
 type DiscussionSelf struct {
-	Name       string `json:"name"`
-	Persona    string `json:"persona"`
-	Background string `json:"background"`
+	RepairNeed *repair.RepairNeed `json:"repair_need,omitempty"`
+	Name       string             `json:"name"`
+	Persona    string             `json:"persona"`
+	Background string             `json:"background"`
 
 	Coins     int64 `json:"coins"`
 	Materials int64 `json:"materials"`
@@ -59,26 +71,38 @@ type DiscussionSelf struct {
 }
 
 type DiscussionLine struct {
-	Seq    int64  `json:"seq"`
-	Actor  string `json:"actor"`
-	Speech string `json:"speech"`
-	Action string `json:"action,omitempty"`
-	Topic  string `json:"topic,omitempty"`
-	Reason string `json:"reason,omitempty"`
+	EventID        string               `json:"event_id"`
+	ReplyToEventID string               `json:"reply_to_event_id,omitempty"`
+	SourceKind     string               `json:"source_kind"`
+	Conditions     []DisclosedCondition `json:"conditions,omitempty"`
+	Seq            int64                `json:"seq"`
+	Actor          string               `json:"actor"`
+	Speech         string               `json:"speech"`
+	Action         string               `json:"action,omitempty"`
+	Topic          string               `json:"topic,omitempty"`
+	Reason         string               `json:"reason,omitempty"`
 }
 
 type DiscussionInput struct {
-	Kind    string `json:"kind"`
-	ActorID string `json:"actor_id"`
-	Topic   string `json:"topic"`
+	SourceEventID      string              `json:"source_event_id"`
+	DisputeEventID     string              `json:"dispute_event_id"`
+	InformationVersion string              `json:"information_version"`
+	PreviousRequests   []DiscussionRequest `json:"previous_requests,omitempty"`
+	Request            *DiscussionRequest  `json:"request,omitempty"`
+	GameTime           string              `json:"game_time"`
+	Kind               string              `json:"kind"`
+	ActorID            string              `json:"actor_id"`
+	Topic              string              `json:"topic"`
 
-	Proposal repair.RepairProposal `json:"proposal"`
-	Self     *DiscussionSelf       `json:"self,omitempty"`
-	History  []DiscussionLine      `json:"history"`
+	Proposal         repair.RepairProposal `json:"proposal"`
+	Self             *DiscussionSelf       `json:"self,omitempty"`
+	History          []DiscussionLine      `json:"history"`
+	AvailableMethods []repair.RepairMethod `json:"available_methods,omitempty"`
 
-	AllowedActions   []string `json:"allowed_actions"`
-	RemainingReviews int      `json:"remaining_reviews"`
-	RemainingCalls   int      `json:"remaining_calls"`
+	AllowedActions         []string `json:"allowed_actions"`
+	RemainingReviews       int      `json:"remaining_reviews"`
+	RemainingCalls         int      `json:"remaining_calls"`
+	RemainingDirectorCalls int      `json:"remaining_director_calls"`
 }
 
 type DiscussionWork struct {
@@ -91,7 +115,11 @@ type DiscussionWork struct {
 // 存在数据库中的结构化结果。
 // Private 的内容不会从会面接口返回给玩家。
 type discussionPayload struct {
-	Decision *DiscussionDecision `json:"decision,omitempty"`
+	InformationVersion string               `json:"information_version,omitempty"`
+	DisputeEventID     string               `json:"dispute_event_id,omitempty"`
+	Request            *DiscussionRequest   `json:"request,omitempty"`
+	Conditions         []DisclosedCondition `json:"conditions,omitempty"`
+	Decision           *DiscussionDecision  `json:"decision,omitempty"`
 }
 
 func InitDiscussion(ctx context.Context, db *sql.DB) error {
@@ -177,11 +205,20 @@ func ValidateDiscussionDecision(
 	}
 
 	if input.Kind == DiscussionDirector {
+		if err := validateDirectorReferences(input, d); err != nil {
+			return err
+		}
+		if len(d.Disclose) != 0 {
+			return ErrDiscussionInput
+		}
+		if d.Action != "end" && (!discussionTextOK(d.Question) || !discussionTextOK(d.Purpose)) {
+			return ErrDiscussionInput
+		}
 		if !discussionTextOK(d.Reason) || d.Speech != "" || d.Terms != nil {
 			return ErrDiscussionInput
 		}
 		if d.Action == "end" {
-			if d.Target != "" || d.Topic != "" {
+			if d.Target != "" || d.Topic != "" || d.Question != "" || d.Purpose != "" || d.Goal != "" {
 				return ErrDiscussionInput
 			}
 			return nil
@@ -195,11 +232,27 @@ func ValidateDiscussionDecision(
 		if d.Action == "request_counteroffer" && d.Target != "blacksmith" {
 			return ErrDiscussionInput
 		}
+		if !discussionGoalOK(d) {
+			return ErrDiscussionInput
+		}
 		return nil
 	}
 
 	if !discussionTextOK(d.Speech) || d.Target != "" {
 		return ErrDiscussionInput
+	}
+	if d.Question != "" || d.Purpose != "" || d.Goal != "" || d.SourceEventID != "" || len(d.EvidenceEventIDs) != 0 {
+		return ErrDiscussionInput
+	}
+	if input.Request != nil {
+		if d.ReplyToEventID != input.Request.EventID || input.Request.Target != input.ActorID {
+			return ErrDiscussionInput
+		}
+	} else if d.ReplyToEventID != "" {
+		return ErrDiscussionInput
+	}
+	if _, err := resolveDisclosures(input, d.Disclose); err != nil {
+		return err
 	}
 
 	switch d.Action {
@@ -209,10 +262,14 @@ func ValidateDiscussionDecision(
 		}
 	case "counteroffer":
 		if d.Terms == nil ||
-			d.Terms.PriceCoins < 0 ||
-			d.Terms.MaterialCount < 1 ||
-			d.Terms.DurationMinutes < 1 ||
-			d.Terms.DurationMinutes > 1440 {
+			d.Terms.NeedRevision != input.Proposal.NeedRevision ||
+			repair.ValidateRepairMethodTerms(
+				d.Terms.MethodID,
+				d.Terms.MethodRevision,
+				d.Terms.PriceCoins,
+				d.Terms.MaterialCount,
+				d.Terms.DurationMinutes,
+			) != nil {
 			return ErrDiscussionInput
 		}
 	case "accept_proposal", "withdraw":

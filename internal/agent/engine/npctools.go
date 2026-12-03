@@ -58,7 +58,7 @@ var NPCTools = []anthropic.ToolParam{
 	{
 		Name: "get_my_repair_resources",
 		Description: anthropic.String(
-			"查询当前角色自己的资金和修车材料。" +
+			"查询当前角色自己的资金和修车材料；罗兰还会得到当前合法修法目录。" +
 				"仅商人马丁、铁匠罗兰可使用。" +
 				"不能查询其他角色的库存，也不会转移资源。",
 		),
@@ -72,7 +72,7 @@ var NPCTools = []anthropic.ToolParam{
 		Name: "propose_cart_repair",
 		Description: anthropic.String(
 			"铁匠罗兰提出一份由马丁付款、罗兰提供材料的货车维修报价，" +
-				"并确认本人愿意按该条件维修。" +
+				"并确认本人愿意按该条件维修，授权双方确认后在规则校验通过时消耗本人材料并开工。" +
 				"调用前先查询自己的资源。" +
 				"只确认罗兰本人，不代表马丁同意、收到提议或已经付款。" +
 				"不会开始维修。每轮对话最多创建一份报价。",
@@ -80,27 +80,20 @@ var NPCTools = []anthropic.ToolParam{
 		InputSchema: anthropic.ToolInputSchemaParam{
 			Type: "object",
 			Properties: map[string]any{
+				"method_id": map[string]any{
+					"type":        "string",
+					"enum":        []string{"replace_parts", "reuse_parts"},
+					"description": "从本人资源查询返回的合法修法中选择。",
+				},
 				"price_coins": map[string]any{
 					"type":        "integer",
 					"minimum":     0,
 					"description": "向马丁提出的维修费用。",
 				},
-				"material_count": map[string]any{
-					"type":        "integer",
-					"minimum":     1,
-					"description": "罗兰愿意提供并在开工时消耗的材料份数。",
-				},
-				"duration_minutes": map[string]any{
-					"type":        "integer",
-					"minimum":     1,
-					"maximum":     1440,
-					"description": "从实际开工起计算的游戏分钟数。",
-				},
 			},
 			Required: []string{
+				"method_id",
 				"price_coins",
-				"material_count",
-				"duration_minutes",
 			},
 		},
 	},
@@ -121,7 +114,7 @@ var NPCTools = []anthropic.ToolParam{
 	{
 		Name: "accept_repair_proposal",
 		Description: anthropic.String(
-			"仅马丁可用。接受一份已收到的维修报价，确认自己作为付款方的意愿。" +
+			"仅马丁可用。接受一份已收到的维修报价，并授权双方确认后按原条款支付本人的金币、执行维修。" +
 				"必须先查询实际报价，使用返回的报价ID和版本。" +
 				"可以拒绝，不必接受每份报价。" +
 				"成功只表示接受条款，不表示已经付款或开始维修。",

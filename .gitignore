@@ -6,7 +6,9 @@ internal/agent/.task_outputs/
 internal/agent/.tasks/
 internal/agent/.cron
 /data
-/docs/
+/docs/*
+!/docs/game-long-term-memory.md
+!/docs/model-routing-and-fallback.md
 .env
 .env.*
 !.env.example

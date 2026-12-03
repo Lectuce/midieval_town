@@ -27,6 +27,7 @@ type MeetingView struct {
 	Proposal  repair.RepairProposal `json:"proposal"`
 	Delivered bool                  `json:"delivered"`
 	Messages  []DiscussionLine      `json:"messages"`
+	Execution *RepairExecutionView  `json:"execution,omitempty"`
 }
 
 func GetMeetingView(
@@ -124,6 +125,10 @@ func GetMeetingView(
 		return MeetingView{}, err
 	}
 
+	view.Execution, err = repairExecutionViewTx(ctx, tx, worldID, negotiationID)
+	if err != nil {
+		return MeetingView{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return MeetingView{}, err
 	}

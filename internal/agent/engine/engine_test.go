@@ -76,7 +76,7 @@ func newTestEngine(
 			TurnTimeout: time.Second,
 		},
 		map[string][]anthropic.ToolUnionParam{
-			"npc": BuildTools(NPCTools),
+			"npc": BuildTools(NPCTools[:1]), // This fixture only implements get_agent_id.
 		},
 		map[string]map[string]ToolHandler{
 			"npc": NPCToolHandlers,

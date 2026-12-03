@@ -75,37 +75,7 @@ func CreateNegotiation(
 
 	// 参与者和货车必须从实际报价读取，
 	// 不接受客户端指定“谁是付款人、谁负责维修”。
-	var cartID string
-	var payerNPCID string
-	var workerNPCID string
-	var proposalStatus string
-	var proposalRevision int64
-	var payerConfirmed bool
-	var workerConfirmed bool
-
-	err = tx.QueryRowContext(ctx, `
-		SELECT
-			cart_id,
-			payer_npc_id,
-			worker_npc_id,
-			status,
-			revision,
-			payer_confirmed,
-			worker_confirmed
-		FROM repair_proposals
-		WHERE world_id = ? AND id = ?
-	`,
-		worldID,
-		req.ProposalID,
-	).Scan(
-		&cartID,
-		&payerNPCID,
-		&workerNPCID,
-		&proposalStatus,
-		&proposalRevision,
-		&payerConfirmed,
-		&workerConfirmed,
-	)
+	proposal, err := repair.GetRepairProposal(ctx, tx, worldID, req.ProposalID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Negotiation{}, constError.ErrNegotiationUnavailable
 	}
@@ -114,6 +84,17 @@ func CreateNegotiation(
 			"load negotiation proposal: %w", err,
 		)
 	}
+	if err := repair.ValidateRepairProposalBinding(ctx, tx, proposal); err != nil {
+		return Negotiation{}, constError.ErrNegotiationUnavailable
+	}
+
+	cartID := proposal.CartID
+	payerNPCID := proposal.PayerNPCID
+	workerNPCID := proposal.WorkerNPCID
+	proposalStatus := proposal.Status
+	proposalRevision := proposal.Revision
+	payerConfirmed := proposal.PayerConfirmed
+	workerConfirmed := proposal.WorkerConfirmed
 
 	// 当前第一版只支持马丁与罗兰的维修协商。
 	if payerNPCID != "merchant" ||

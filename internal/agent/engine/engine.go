@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/anthropics/anthropic-sdk-go"
@@ -15,6 +16,17 @@ type Config struct {
 	MaxContinuations int
 	RetryBaseDelay   time.Duration
 	TurnTimeout      time.Duration
+	FallbackModel    string
+	Routes           map[string]ModelRoute
+	AttemptTimeout   time.Duration
+	MaxModelCalls    int
+	CircuitFailures  int
+	CircuitCooldown  time.Duration
+}
+
+type ModelRoute struct {
+	Model    string
+	Fallback string
 }
 
 type Engine struct {
@@ -22,6 +34,8 @@ type Engine struct {
 	config          Config
 	toolDefinitions map[string][]anthropic.ToolUnionParam
 	toolHandlers    map[string]map[string]ToolHandler
+	breakerMu       sync.Mutex
+	breakers        map[string]breakerState
 }
 
 func New(model Model,
@@ -45,6 +59,26 @@ func New(model Model,
 	if config.TurnTimeout < 0 {
 		return nil, fmt.Errorf("turn timeout cannot be negative")
 	}
+	if config.MaxModelRetries < 0 || config.MaxModelRetries > 2 || config.MaxModelCalls < 0 || config.MaxModelCalls > 16 || config.AttemptTimeout < 0 || config.RetryBaseDelay < 0 || config.CircuitFailures < 0 || config.CircuitCooldown < 0 {
+		return nil, fmt.Errorf("invalid model reliability limits")
+	}
+	if config.MaxModelCalls == 0 {
+		config.MaxModelCalls = config.MaxRounds + 2
+	}
+	if config.RetryBaseDelay == 0 {
+		config.RetryBaseDelay = 200 * time.Millisecond
+	}
+	if config.CircuitFailures == 0 {
+		config.CircuitFailures = 3
+	}
+	if config.CircuitCooldown == 0 {
+		config.CircuitCooldown = 30 * time.Second
+	}
+	for set, r := range config.Routes {
+		if r.Model == "" {
+			return nil, fmt.Errorf("model required for route %s", set)
+		}
+	}
 
 	err := validateTools(toolDefinitions, toolHandlers)
 	if err != nil {
@@ -56,6 +90,7 @@ func New(model Model,
 		config:          config,
 		toolDefinitions: toolDefinitions,
 		toolHandlers:    toolHandlers,
+		breakers:        make(map[string]breakerState),
 	}, nil
 
 }

@@ -1,5 +1,7 @@
 extends VBoxContainer
 
+const Presentation = preload("res://scripts/meeting_presentation.gd")
+
 var busy := false
 var _chat_waiting := false
 var _opened := false
@@ -65,6 +67,8 @@ func _ready() -> void:
 
 func open_for(npc_id: String, base_url: String) -> void:
 	_cancel_request()
+	if is_instance_valid(_meeting_controls):
+		_meeting_controls.close_view()
 	_npc_id = npc_id
 	_base_url = base_url.trim_suffix("/")
 	_opened = npc_id in ["blacksmith", "merchant"]
@@ -97,6 +101,7 @@ func show_cards(cards: Array) -> void:
 	if not _opened:
 		return
 
+	var selected_id := str(_selected_card().get("id", ""))
 	_cards.clear()
 	_selector.clear()
 
@@ -116,6 +121,14 @@ func show_cards(cards: Array) -> void:
 
 	if not _cards.is_empty():
 		_selector.select(0)
+		for i in range(_cards.size()):
+			if str(_cards[i].get("id", "")) == selected_id:
+				_selector.select(i)
+	# A delayed quote-list response must not erase a newer meeting outcome.
+	if is_instance_valid(_meeting_controls):
+		var current: Dictionary = _meeting_controls.current_proposal_card()
+		if not current.is_empty():
+			_apply_meeting_proposal(current)
 
 	_render()
 
@@ -148,6 +161,7 @@ func _render() -> void:
 		)
 	_deliver_button.disabled = true
 	_deliver_button.text = "转交马丁"
+	_deliver_button.visible = false
 
 	if card.is_empty():
 		_details.text = "暂无维修报价。"
@@ -155,27 +169,8 @@ func _render() -> void:
 
 	var status := str(card.get("status", ""))
 	var delivered := bool(card.get("delivered", false))
-	var state_text := "罗兰已确认，尚未转交"
-
-	if status == "cancelled":
-		state_text = "报价已取消"
-	elif status == "executed":
-		state_text = "已启动维修"
-	elif status == "confirmed":
-		state_text = "双方已确认，尚未启动维修"
-	elif delivered:
-		state_text = "马丁已收到，尚未确认"
-
-	_details.text = (
-		"罗兰的维修报价｜付款人：马丁\n"
-		+ "工钱：%d 枚钱币｜罗兰提供材料：%d 份｜工时：%d 分钟\n"
-		+ "状态：%s"
-	) % [
-		int(card.get("price_coins", 0)),
-		int(card.get("material_count", 0)),
-		int(card.get("duration_minutes", 0)),
-		state_text
-	]
+	_deliver_button.visible = status == "proposed" and not delivered
+	_details.text = Presentation.proposal_text(card)
 
 	if delivered:
 		_deliver_button.text = "已转交"
@@ -338,6 +333,8 @@ func _apply_meeting_proposal(proposal: Dictionary) -> void:
 	var proposal_id := str(proposal.get("id", ""))
 	if proposal_id.is_empty():
 		return
+	if not busy:
+		_notice.text = ""
 
 	var index := -1
 	for i in range(_cards.size()):
@@ -345,11 +342,14 @@ func _apply_meeting_proposal(proposal: Dictionary) -> void:
 			index = i
 			break
 
-	if index < 0:
+	var is_new := index < 0
+	if is_new:
 		index = _cards.size()
 		_cards.append(proposal.duplicate(true))
 		_selector.add_item("")
 	else:
+		if int(_cards[index].get("revision", 0)) > int(proposal.get("revision", 0)):
+			return
 		_cards[index] = proposal.duplicate(true)
 
 	_selector.set_item_text(
@@ -360,5 +360,6 @@ func _apply_meeting_proposal(proposal: Dictionary) -> void:
 			int(proposal.get("duration_minutes", 0))
 		]
 	)
-	_selector.select(index)
+	if is_new or _selector.selected < 0:
+		_selector.select(index)
 	_render()

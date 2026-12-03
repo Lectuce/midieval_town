@@ -3,8 +3,10 @@ package engine
 import (
 	"context"
 	"fmt"
+	"io"
 
 	"github.com/anthropics/anthropic-sdk-go"
+	"github.com/anthropics/anthropic-sdk-go/option"
 )
 
 type Model interface {
@@ -21,7 +23,7 @@ func (m *LLM) Generate(ctx context.Context, params anthropic.MessageNewParams) (
 		return nil, fmt.Errorf("anthropic client is nil")
 	}
 
-	return m.Client.Messages.New(ctx, params)
+	return m.Client.Messages.New(ctx, params, option.WithMaxRetries(0))
 }
 
 type StreamingModel interface {
@@ -41,7 +43,7 @@ func (m *LLM) GenerateStream(
 		return nil, fmt.Errorf("anthropic client is nil")
 	}
 
-	stream := m.Client.Messages.NewStreaming(ctx, params)
+	stream := m.Client.Messages.NewStreaming(ctx, params, option.WithMaxRetries(0))
 	defer stream.Close()
 
 	var message anthropic.Message
@@ -85,7 +87,7 @@ func (m *LLM) GenerateStream(
 	}
 
 	if !completed {
-		return nil, fmt.Errorf("model stream ended before completion")
+		return nil, fmt.Errorf("model stream ended before completion: %w", io.ErrUnexpectedEOF)
 	}
 
 	return &message, nil

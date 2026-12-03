@@ -121,7 +121,7 @@ func AdvanceWorldTime(
 
 	// 3. 读取当前世界所有正在执行的维修。
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, cart_id, started_at, finish_at, revision
+		SELECT id, cart_id, started_at, finish_at, revision, worker_npc_id
 		FROM repair_jobs
 		WHERE world_id = ? AND status = ?
 		ORDER BY id
@@ -148,6 +148,7 @@ func AdvanceWorldTime(
 			&rawStartedAt,
 			&rawFinishAt,
 			&job.Revision,
+			&job.WorkerNPCID,
 		)
 		if err != nil {
 			return worldstate.World{}, fmt.Errorf(
@@ -207,6 +208,11 @@ func AdvanceWorldTime(
 
 	// 4. 结算已经到期的维修。
 	for _, job := range dueJobs {
+		// Only release this exact repair's activity, not a newer action.
+		if _, err := tx.ExecContext(ctx, `UPDATE npcs SET current_activity='idle', revision=revision+1
+			WHERE world_id=? AND id=? AND current_activity=?`, worldID, job.WorkerNPCID, "repairing:"+job.ID); err != nil {
+			return worldstate.World{}, err
+		}
 		result, err := tx.ExecContext(ctx, `
 			UPDATE repair_jobs
 			SET status = ?,

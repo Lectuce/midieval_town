@@ -53,6 +53,9 @@ func DeliverRepairProposal(
 					AND p.payer_npc_id =
 						repair_proposal_deliveries.recipient_npc_id
 					AND p.worker_confirmed = 1
+					AND p.method_id IS NOT NULL
+					AND p.method_revision IS NOT NULL
+					AND p.need_revision IS NOT NULL
 					AND p.status IN ('proposed', 'confirmed')
 			)
 	`,
@@ -160,11 +163,15 @@ func GetPlayerRepairProposals(
 			p.cart_id,
 			p.payer_npc_id,
 			p.worker_npc_id,
+			COALESCE(p.method_id, ''),
+			COALESCE(p.method_revision, 0),
+			COALESCE(p.need_revision, 0),
 			p.price_coins,
 			p.material_count,
 			p.duration_minutes,
 			p.payer_confirmed,
 			p.worker_confirmed,
+			p.payer_execution_authorized, p.worker_execution_authorized,
 			p.status,
 			COALESCE(p.repair_job_id, ''),
 			p.revision,
@@ -195,11 +202,15 @@ func GetPlayerRepairProposals(
 			&card.CartID,
 			&card.PayerNPCID,
 			&card.WorkerNPCID,
+			&card.MethodID,
+			&card.MethodRevision,
+			&card.NeedRevision,
 			&card.PriceCoins,
 			&card.MaterialCount,
 			&card.DurationMinutes,
 			&card.PayerConfirmed,
 			&card.WorkerConfirmed,
+			&card.PayerExecutionAuthorized, &card.WorkerExecutionAuthorized,
 			&card.Status,
 			&card.RepairJobID,
 			&card.Revision,

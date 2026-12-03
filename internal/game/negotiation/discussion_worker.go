@@ -3,8 +3,9 @@ package negotiation
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
-	"fmt"
+	"reflect"
 
 	"cybertown/internal/game/repair"
 )
@@ -56,9 +57,14 @@ func ClaimDiscussion(
 		return w, err
 	}
 	p, err := discussionReadyTx(ctx, tx, n)
-	if errors.Is(err, ErrDiscussionState) {
+	if errors.Is(err, ErrDiscussionState) ||
+		errors.Is(err, ErrDiscussionLegacyProposal) {
+		reason := "角色、报价或货车状态发生变化，本次商量停止。"
+		if errors.Is(err, ErrDiscussionLegacyProposal) {
+			reason = "这份旧报价没有绑定正式修法，请罗兰重新出具报价。"
+		}
 		if err := endDiscussionTx(
-			ctx, tx, n, "blocked", "角色、报价或货车状态发生变化，本次商量停止。",
+			ctx, tx, n, "blocked", reason,
 		); err != nil {
 			return w, err
 		}
@@ -127,19 +133,79 @@ func ClaimDiscussion(
 	}
 
 	w.Input.Proposal = p
-	w.Input.History, err = discussionHistoryTx(ctx, tx, worldID, n.ID)
+	// All currently public utterances were heard by participants present at this meeting.
+	// Also backfill receipts for pre-upgrade public history; private events stay private.
+	_, err = tx.ExecContext(ctx, `
+		INSERT OR IGNORE INTO negotiation_event_receipts (world_id, negotiation_id, event_id, npc_id)
+		SELECT e.world_id, e.negotiation_id, e.id, part.npc_id
+		FROM negotiation_events e JOIN negotiation_discussion_data d
+		ON d.world_id=e.world_id AND d.event_id=e.id
+		JOIN negotiation_participants part ON part.world_id=e.world_id AND part.negotiation_id=e.negotiation_id
+		WHERE e.world_id=? AND e.negotiation_id=? AND e.status='done' AND d.public=1
+		AND part.arrival_status='arrived'
+	`, worldID, n.ID)
 	if err != nil {
 		return w, err
+	}
+	if err := tx.QueryRowContext(ctx, "SELECT game_time FROM worlds WHERE id=?", worldID).Scan(&w.Input.GameTime); err != nil {
+		return w, err
+	}
+	var payloadRaw string
+	if err := tx.QueryRowContext(ctx, "SELECT payload_json FROM negotiation_discussion_data WHERE world_id=? AND event_id=?", worldID, w.EventID).Scan(&payloadRaw); err != nil {
+		return w, err
+	}
+	var payload discussionPayload
+	if err := json.Unmarshal([]byte(payloadRaw), &payload); err != nil {
+		return w, err
+	}
+	w.Input.Request = payload.Request
+	if w.Input.Request != nil {
+		request, err := loadDiscussionRequestTx(ctx, tx, n, w.SourceID, w.Input.ActorID)
+		if err != nil {
+			return w, err
+		}
+		if !reflect.DeepEqual(request, w.Input.Request) {
+			return w, ErrDiscussionState
+		}
+	}
+	viewer := w.Input.ActorID
+	if w.Input.Kind == DiscussionDirector {
+		viewer = ""
+	}
+	w.Input.History, err = discussionHistoryTx(ctx, tx, worldID, n.ID, viewer)
+	if err != nil {
+		return w, err
+	}
+	w.Input.SourceEventID = w.SourceID
+	w.Input.DisputeEventID = latestDispute(w.Input.History)
+	w.Input.InformationVersion = discussionInformationVersion(p, w.Input.History)
+	if (w.Input.Kind == DiscussionClarify || w.Input.Kind == DiscussionCounter) &&
+		(w.Input.Request == nil || w.Input.Request.Kind != w.Input.Kind || w.Input.Request.Goal == "") {
+		// Do not silently run pre-upgrade topic-only requests under the new contract.
+		if err := endDiscussionTx(ctx, tx, n, "blocked", "这次旧会面的提问缺少明确用途，请重新邀请双方商量。"); err != nil {
+			return w, err
+		}
+		if err := tx.Commit(); err != nil {
+			return w, err
+		}
+		return w, sql.ErrNoRows
 	}
 
 	if w.Input.Kind == DiscussionDirector {
 		w.Input.ActorID = "town-director"
+		w.Input.PreviousRequests, err = previousDiscussionRequestsTx(ctx, tx, n)
+		if err != nil {
+			return w, err
+		}
 	} else {
 		self, err := discussionSelfTx(ctx, tx, worldID, w.Input.ActorID)
 		if err != nil {
 			return w, err
 		}
 		w.Input.Self = &self
+		if w.Input.ActorID == "blacksmith" {
+			w.Input.AvailableMethods = repair.RepairMethods()
+		}
 	}
 
 	w.Input.AllowedActions = AllowedDiscussionActions(
@@ -190,6 +256,7 @@ func ClaimDiscussion(
 	w.Negotiation = n
 	w.Input.RemainingReviews = MaxDiscussionReviews - n.RoundCount
 	w.Input.RemainingCalls = MaxDiscussionCalls - calls - 1
+	w.Input.RemainingDirectorCalls = MaxDirectorCalls - n.DirectorCalls
 
 	if err := tx.Commit(); err != nil {
 		return w, err
@@ -247,13 +314,20 @@ func FinishDiscussion(
 		p.Revision != w.Input.Proposal.Revision {
 		return ErrDiscussionState
 	}
+	history, err := discussionHistoryTx(ctx, tx, n.WorldID, n.ID)
+	if err != nil {
+		return err
+	}
+	if discussionInformationVersion(p, history) != w.Input.InformationVersion {
+		return ErrDiscussionState
+	}
 
 	if w.Input.Self != nil {
 		current, err := discussionSelfTx(ctx, tx, n.WorldID, w.Input.ActorID)
 		if err != nil {
 			return err
 		}
-		if current != *w.Input.Self {
+		if !reflect.DeepEqual(current, *w.Input.Self) {
 			return ErrDiscussionState
 		}
 	}
@@ -302,10 +376,17 @@ func applyNPCDecisionTx(
 	responseID string,
 ) error {
 	p := w.Input.Proposal
+	conditions, err := resolveDisclosures(w.Input, d.Disclose)
+	if err != nil {
+		return err
+	}
 
 	if d.Action == "counteroffer" {
 		t := d.Terms
-		if t.PriceCoins == p.PriceCoins &&
+		if t.MethodID == p.MethodID &&
+			t.MethodRevision == p.MethodRevision &&
+			t.NeedRevision == p.NeedRevision &&
+			t.PriceCoins == p.PriceCoins &&
 			t.MaterialCount == p.MaterialCount &&
 			t.DurationMinutes == p.DurationMinutes {
 			return ErrDiscussionInput
@@ -318,6 +399,9 @@ func applyNPCDecisionTx(
 			ctx, tx, n.WorldID,
 			repair.CreateRepairProposalRequest{
 				ID:              discussionID(w.EventID, "proposal"),
+				MethodID:        t.MethodID,
+				MethodRevision:  t.MethodRevision,
+				NeedRevision:    t.NeedRevision,
 				PriceCoins:      t.PriceCoins,
 				MaterialCount:   t.MaterialCount,
 				DurationMinutes: t.DurationMinutes,
@@ -355,6 +439,7 @@ func applyNPCDecisionTx(
 
 		n.CurrentProposalID = newProposal.ID
 		n.CurrentProposalRevision = newProposal.Revision
+		p = newProposal
 
 		_, err = tx.ExecContext(ctx, `
 			UPDATE negotiations
@@ -372,11 +457,14 @@ func applyNPCDecisionTx(
 		}
 	}
 
+	updatedHistory := append(append([]DiscussionLine(nil), w.Input.History...), DiscussionLine{Conditions: conditions})
+	informationVersion := discussionInformationVersion(p, updatedHistory)
 	if err := insertDiscussionEventTx(
 		ctx, tx, n, responseID, w.Input.ActorID, "",
 		"proposal_response", w.EventID,
 		d.Speech, "done", "speech", d.Topic, true,
-		discussionPayload{Decision: &d},
+		discussionPayload{Decision: &d, Conditions: conditions, Request: w.Input.Request,
+			InformationVersion: informationVersion, DisputeEventID: w.Input.DisputeEventID},
 	); err != nil {
 		return err
 	}
@@ -416,10 +504,13 @@ func applyNPCDecisionTx(
 		}
 		n.CurrentProposalRevision = confirmed.Revision
 
-		return endDiscussionTx(
+		if err := endDiscussionTx(
 			ctx, tx, n, "agreed",
 			"双方已同意这份维修报价。尚未扣款，也尚未开工。",
-		)
+		); err != nil {
+			return err
+		}
+		return enqueueRepairExecutionTx(ctx, tx, n)
 
 	case "withdraw":
 		return endDiscussionTx(
@@ -427,7 +518,7 @@ func applyNPCDecisionTx(
 		)
 
 	case "request_change":
-		// 同一报价下重复相同分歧，不再反复调用导演。
+		// 换一种说法不算新进展；新增可信条件才允许重评同一议题。
 		var repeated bool
 		err := tx.QueryRowContext(ctx, `
 			SELECT EXISTS (
@@ -440,9 +531,9 @@ func applyNPCDecisionTx(
 					AND m.kind = 'speech'
 					AND json_extract(m.payload_json, '$.decision.action') = 'request_change'
 					AND json_extract(m.payload_json, '$.decision.topic') = ?
-					AND json_extract(m.payload_json, '$.decision.reason') = ?
+					AND json_extract(m.payload_json, '$.information_version') = ?
 			)
-		`, n.WorldID, n.ID, responseID, p.ID, d.Topic, d.Reason).Scan(&repeated)
+		`, n.WorldID, n.ID, responseID, p.ID, d.Topic, informationVersion).Scan(&repeated)
 		if err != nil {
 			return err
 		}
@@ -451,9 +542,7 @@ func applyNPCDecisionTx(
 				ctx, tx, n, "blocked", "同一分歧没有变化，本次商量暂时停止。",
 			)
 		}
-		return queueDiscussionTx(
-			ctx, tx, n, responseID, "", DiscussionDirector, d.Topic,
-		)
+		return queueDirectorOrStopTx(ctx, tx, n, w, responseID, d.Topic)
 
 	case "counteroffer":
 		return queueDiscussionTx(
@@ -461,14 +550,18 @@ func applyNPCDecisionTx(
 		)
 
 	case "clarify":
-		if w.Input.ActorID == "blacksmith" {
+		if !clarificationProgress(w.Input, conditions) {
+			return endDiscussionTx(ctx, tx, n, "blocked", "这次回应没有提供新的相关条件，双方暂未谈妥。")
+		}
+		// Explaining the current method can make the current offer reviewable.
+		// An alternative method or new payer constraint still needs coordination.
+		if w.Input.Request.Goal == GoalRepairOptions && len(conditions) == 1 &&
+			conditions[0].Field == "method:"+p.MethodID {
 			return queueDiscussionTx(
 				ctx, tx, n, responseID, "merchant", DiscussionReview, d.Topic,
 			)
 		}
-		return queueDiscussionTx(
-			ctx, tx, n, responseID, "", DiscussionDirector, d.Topic,
-		)
+		return queueDirectorOrStopTx(ctx, tx, n, w, responseID, d.Topic)
 	}
 
 	return ErrDiscussionInput
@@ -486,7 +579,7 @@ func applyDiscussionPlanTx(
 		ctx, tx, n, responseID, "town-director", "",
 		"director_plan", w.EventID, "",
 		"done", "plan", d.Topic, false,
-		discussionPayload{Decision: &d},
+		discussionPayload{Decision: &d, InformationVersion: w.Input.InformationVersion, DisputeEventID: w.Input.DisputeEventID},
 	); err != nil {
 		return err
 	}
@@ -509,10 +602,12 @@ func applyDiscussionPlanTx(
 				AND m.kind = 'plan'
 				AND json_extract(m.payload_json, '$.decision.action') = ?
 				AND json_extract(m.payload_json, '$.decision.target') = ?
-				AND json_extract(m.payload_json, '$.decision.topic') = ?
+				AND json_extract(m.payload_json, '$.decision.goal') = ?
+				AND json_extract(m.payload_json, '$.information_version') = ?
+				AND json_extract(m.payload_json, '$.dispute_event_id') = ?
 		)
 	`, n.WorldID, n.ID, n.CurrentProposalID, responseID,
-		d.Action, d.Target, d.Topic,
+		d.Action, d.Target, d.Goal, w.Input.InformationVersion, w.Input.DisputeEventID,
 	).Scan(&repeated)
 	if err != nil {
 		return err
@@ -523,28 +618,21 @@ func applyDiscussionPlanTx(
 		)
 	}
 
-	name := "马丁"
-	if d.Target == "blacksmith" {
-		name = "罗兰"
-	}
-	topics := map[string]string{
-		"price":     "工钱",
-		"materials": "材料",
-		"duration":  "工时",
-	}
-
 	kind := DiscussionClarify
-	text := fmt.Sprintf("接下来请%s说明%s方面的顾虑或余地。", name, topics[d.Topic])
 	if d.Action == "request_counteroffer" {
 		kind = DiscussionCounter
-		text = fmt.Sprintf("接下来请罗兰考虑%s方面是否能提出另一份报价。", topics[d.Topic])
 	}
 
 	arrangementID := discussionID(responseID, "arrangement")
+	request := &DiscussionRequest{
+		EventID: arrangementID, SourceEventID: w.SourceID, Target: d.Target,
+		Question: d.Question, Purpose: d.Purpose, Kind: kind, Goal: d.Goal,
+		InformationVersion: w.Input.InformationVersion, DisputeEventID: w.Input.DisputeEventID,
+	}
 	if err := insertDiscussionEventTx(
-		ctx, tx, n, arrangementID, "game_service", "",
-		"proposal_response", responseID, text,
-		"done", "arrangement", d.Topic, true, discussionPayload{},
+		ctx, tx, n, arrangementID, "game_service", d.Target,
+		"proposal_response", responseID, d.Question,
+		"done", "arrangement", d.Topic, true, discussionPayload{Request: request},
 	); err != nil {
 		return err
 	}

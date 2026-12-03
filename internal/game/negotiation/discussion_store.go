@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"math"
 
+	constError "cybertown/internal/game/const_error"
 	"cybertown/internal/game/model"
 	"cybertown/internal/game/repair"
+	"cybertown/internal/game/transport"
 )
 
 func discussionID(source, suffix string) string {
@@ -41,6 +43,12 @@ func discussionReadyTx(
 		p.Status != "proposed" ||
 		p.PayerConfirmed ||
 		!p.WorkerConfirmed {
+		return p, ErrDiscussionState
+	}
+	if err := repair.ValidateRepairProposalBinding(ctx, tx, p); err != nil {
+		if errors.Is(err, constError.ErrRepairProposalLegacy) {
+			return p, ErrDiscussionLegacyProposal
+		}
 		return p, ErrDiscussionState
 	}
 
@@ -180,7 +188,17 @@ func discussionSelfTx(
 		&self.Coins, &self.CoinsRevision,
 		&self.Materials, &self.MaterialRevision,
 	)
-	return self, err
+	if err != nil {
+		return self, err
+	}
+	if npcID == "merchant" {
+		need, err := repair.GetRepairNeed(ctx, tx, worldID, transport.AbandonedCartID, npcID)
+		if err != nil {
+			return self, err
+		}
+		self.RepairNeed = &need
+	}
+	return self, nil
 }
 
 func insertDiscussionEventTx(
@@ -230,6 +248,17 @@ func insertDiscussionEventTx(
 		)
 		VALUES (?, ?, ?, ?, ?, ?)
 	`, n.WorldID, id, kind, topic, string(raw), public)
+	if err != nil {
+		return err
+	}
+	if public && status == "done" {
+		_, err = tx.ExecContext(ctx, `
+			INSERT OR IGNORE INTO negotiation_event_receipts
+			(world_id, negotiation_id, event_id, npc_id)
+			SELECT world_id, negotiation_id, ?, npc_id FROM negotiation_participants
+			WHERE world_id=? AND negotiation_id=? AND arrival_status='arrived'
+		`, id, n.WorldID, n.ID)
+	}
 	return err
 }
 
@@ -245,11 +274,19 @@ func queueDiscussionTx(
 		eventType = "director_request"
 		actor = ""
 	}
+	payload := discussionPayload{}
+	if kind == DiscussionClarify || kind == DiscussionCounter {
+		request, err := loadDiscussionRequestTx(ctx, tx, n, source, actor)
+		if err != nil {
+			return err
+		}
+		payload.Request = request
+	}
 
 	if err := insertDiscussionEventTx(
 		ctx, tx, n, id, "game_service", actor,
 		eventType, source, "", "pending", kind, topic,
-		false, discussionPayload{},
+		false, payload,
 	); err != nil {
 		return err
 	}
@@ -290,16 +327,25 @@ func discussionHistoryTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	worldID, negotiationID string,
+	viewer ...string,
 ) ([]DiscussionLine, error) {
+	npcID := ""
+	if len(viewer) > 0 {
+		npcID = viewer[0]
+	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT e.seq, e.actor_id, e.text, d.payload_json
+		SELECT e.seq, e.id, COALESCE(e.source_event_id, ''), e.actor_kind, e.actor_id, e.text, d.payload_json
 		FROM negotiation_events e
 		JOIN negotiation_discussion_data d
 			ON d.world_id = e.world_id AND d.event_id = e.id
 		WHERE e.world_id = ? AND e.negotiation_id = ?
 			AND e.status = 'done' AND d.public = 1
+			AND (? = '' OR EXISTS (
+				SELECT 1 FROM negotiation_event_receipts r
+				WHERE r.world_id=e.world_id AND r.event_id=e.id AND r.npc_id=?
+			))
 		ORDER BY e.seq
-	`, worldID, negotiationID)
+	`, worldID, negotiationID, npcID, npcID)
 	if err != nil {
 		return nil, err
 	}
@@ -310,7 +356,7 @@ func discussionHistoryTx(
 		var line DiscussionLine
 		var raw string
 		if err := rows.Scan(
-			&line.Seq, &line.Actor, &line.Speech, &raw,
+			&line.Seq, &line.EventID, &line.ReplyToEventID, &line.SourceKind, &line.Actor, &line.Speech, &raw,
 		); err != nil {
 			return nil, err
 		}
@@ -323,6 +369,10 @@ func discussionHistoryTx(
 			line.Action = payload.Decision.Action
 			line.Topic = payload.Decision.Topic
 			line.Reason = payload.Decision.Reason
+		}
+		line.Conditions = payload.Conditions
+		if payload.Request != nil && payload.Decision != nil {
+			line.ReplyToEventID = payload.Request.EventID
 		}
 		lines = append(lines, line)
 	}
@@ -427,19 +477,15 @@ func EnsureDiscussionStarted(
 		return nil
 	}
 
-	openingID := discussionID(n.ID, "opening")
-	var exists bool
-	err = tx.QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM negotiation_events
-			WHERE world_id = ? AND id = ?
-		)
-	`, worldID, openingID).Scan(&exists)
-	if err != nil || exists {
-		return err
-	}
-
 	p, err := discussionReadyTx(ctx, tx, n)
+	if errors.Is(err, ErrDiscussionLegacyProposal) {
+		if err := endDiscussionTx(
+			ctx, tx, n, "blocked", "这份旧报价没有绑定正式修法，请罗兰重新出具报价。",
+		); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
 	if errors.Is(err, ErrDiscussionState) {
 		if err := endDiscussionTx(
 			ctx, tx, n, "blocked", "会面条件或当前报价已经变化。",
@@ -449,6 +495,18 @@ func EnsureDiscussionStarted(
 		return tx.Commit()
 	}
 	if err != nil {
+		return err
+	}
+
+	openingID := discussionID(n.ID, "opening")
+	var exists bool
+	err = tx.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM negotiation_events
+			WHERE world_id = ? AND id = ?
+		)
+	`, worldID, openingID).Scan(&exists)
+	if err != nil || exists {
 		return err
 	}
 

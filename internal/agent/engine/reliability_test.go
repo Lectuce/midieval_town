@@ -1,0 +1,256 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/anthropics/anthropic-sdk-go"
+	"github.com/anthropics/anthropic-sdk-go/option"
+)
+
+type policyModel struct {
+	calls []string
+	fn    func(context.Context, anthropic.MessageNewParams, func(string) error) (*anthropic.Message, error)
+}
+
+func (m *policyModel) Generate(ctx context.Context, p anthropic.MessageNewParams) (*anthropic.Message, error) {
+	m.calls = append(m.calls, string(p.Model))
+	return m.fn(ctx, p, nil)
+}
+func (m *policyModel) GenerateStream(ctx context.Context, p anthropic.MessageNewParams, f func(string) error) (*anthropic.Message, error) {
+	m.calls = append(m.calls, string(p.Model))
+	return m.fn(ctx, p, f)
+}
+func policyEngine(t *testing.T, m *policyModel, modify func(*Config)) *Engine {
+	t.Helper()
+	c := Config{Model: "small", FallbackModel: "backup", MaxTokens: 100, MaxRounds: 3, MaxModelRetries: 1, MaxModelCalls: 5, RetryBaseDelay: time.Millisecond, AttemptTimeout: 20 * time.Millisecond, TurnTimeout: time.Second}
+	if modify != nil {
+		modify(&c)
+	}
+	e, err := New(m, c, map[string][]anthropic.ToolUnionParam{"npc": {}}, map[string]map[string]ToolHandler{"npc": {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+func policyRequest() TurnRequest {
+	return TurnRequest{SystemPrompt: "角色规则", Input: "你好", ToolSet: "npc"}
+}
+func good(t *testing.T) *anthropic.Message {
+	return mustMessage(t, `{"type":"message","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"你好。"}]}`)
+}
+
+func TestModelRetryFallbackAndTaskRoute(t *testing.T) {
+	m := &policyModel{}
+	m.fn = func(_ context.Context, p anthropic.MessageNewParams, _ func(string) error) (*anthropic.Message, error) {
+		if string(p.Model) != "backup" {
+			return nil, &anthropic.Error{StatusCode: 503}
+		}
+		return good(t), nil
+	}
+	e := policyEngine(t, m, func(c *Config) { c.Routes = map[string]ModelRoute{"npc": {Model: "chat-tier", Fallback: "backup"}} })
+	r, err := e.RunTurn(context.Background(), policyRequest())
+	if err != nil || r.Text != "你好。" || strings.Join(m.calls, ",") != "chat-tier,chat-tier,backup" {
+		t.Fatal(r, err, m.calls)
+	}
+}
+
+func TestPermanentErrorsAndCancellationNeverRetry(t *testing.T) {
+	for _, status := range []int{400, 401, 403} {
+		t.Run(string(rune(status)), func(t *testing.T) {
+			m := &policyModel{fn: func(context.Context, anthropic.MessageNewParams, func(string) error) (*anthropic.Message, error) {
+				return nil, &anthropic.Error{StatusCode: status}
+			}}
+			e := policyEngine(t, m, nil)
+			_, err := e.RunTurn(context.Background(), policyRequest())
+			var f *Failure
+			if !errors.As(err, &f) || f.Code != "configuration" || len(m.calls) != 1 {
+				t.Fatal(err, m.calls)
+			}
+		})
+	}
+	m := &policyModel{fn: func(context.Context, anthropic.MessageNewParams, func(string) error) (*anthropic.Message, error) {
+		t.Fatal("called after cancellation")
+		return nil, nil
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := policyEngine(t, m, nil).RunTurn(ctx, policyRequest())
+	if !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+}
+
+func TestStreamingNeverSplicesFallbackAfterVisibleText(t *testing.T) {
+	m := &policyModel{fn: func(_ context.Context, _ anthropic.MessageNewParams, onText func(string) error) (*anthropic.Message, error) {
+		if err := onText("半句话"); err != nil {
+			return nil, err
+		}
+		return nil, io.ErrUnexpectedEOF
+	}}
+	e := policyEngine(t, m, nil)
+	req := policyRequest()
+	var text string
+	req.OnText = func(s string) error { text += s; return nil }
+	_, err := e.RunTurn(context.Background(), req)
+	var f *Failure
+	if !errors.As(err, &f) || !f.Partial || len(m.calls) != 1 || text != "半句话" {
+		t.Fatal(err, m.calls, text)
+	}
+}
+
+func TestStreamingMayFallbackBeforeFirstText(t *testing.T) {
+	m := &policyModel{fn: func(_ context.Context, p anthropic.MessageNewParams, onText func(string) error) (*anthropic.Message, error) {
+		if p.Model != "backup" {
+			return nil, io.ErrUnexpectedEOF
+		}
+		onText("你好。")
+		return good(t), nil
+	}}
+	req := policyRequest()
+	var text string
+	req.OnText = func(s string) error { text += s; return nil }
+	_, err := policyEngine(t, m, nil).RunTurn(context.Background(), req)
+	if err != nil || text != "你好。" || len(m.calls) != 3 {
+		t.Fatal(err, text, m.calls)
+	}
+}
+
+func TestAttemptTimeoutAndInvalidOutputHaveBoundedFallback(t *testing.T) {
+	for _, invalid := range []bool{false, true} {
+		m := &policyModel{fn: func(ctx context.Context, p anthropic.MessageNewParams, _ func(string) error) (*anthropic.Message, error) {
+			if p.Model == "backup" {
+				return good(t), nil
+			}
+			if invalid {
+				return nil, nil
+			}
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}}
+		_, err := policyEngine(t, m, nil).RunTurn(context.Background(), policyRequest())
+		if err != nil || len(m.calls) > 3 || m.calls[len(m.calls)-1] != "backup" {
+			t.Fatal(err, m.calls)
+		}
+	}
+	m := &policyModel{fn: func(context.Context, anthropic.MessageNewParams, func(string) error) (*anthropic.Message, error) {
+		return good(t), nil
+	}}
+	req := policyRequest()
+	req.ValidateText = func(string) error { return errors.New("illegal decision") }
+	_, err := policyEngine(t, m, nil).RunTurn(context.Background(), req)
+	var f *Failure
+	if !errors.As(err, &f) || f.Code != "invalid_output" || len(m.calls) != 2 {
+		t.Fatal(err, m.calls)
+	}
+}
+
+func TestModelBudgetAndCircuit(t *testing.T) {
+	m := &policyModel{fn: func(_ context.Context, p anthropic.MessageNewParams, _ func(string) error) (*anthropic.Message, error) {
+		if p.Model == "backup" {
+			return good(t), nil
+		}
+		return nil, &anthropic.Error{StatusCode: 429}
+	}}
+	e := policyEngine(t, m, func(c *Config) { c.MaxModelCalls = 1 })
+	_, err := e.RunTurn(context.Background(), policyRequest())
+	var f *Failure
+	if !errors.As(err, &f) || f.Code != "budget_exhausted" || len(m.calls) != 1 {
+		t.Fatal(err, m.calls)
+	}
+	m.calls = nil
+	e = policyEngine(t, m, func(c *Config) { c.CircuitFailures = 2 })
+	for i := 0; i < 2; i++ {
+		if _, err = e.RunTurn(context.Background(), policyRequest()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if strings.Join(m.calls, ",") != "small,small,backup,backup" {
+		t.Fatal("circuit did not skip failing primary", m.calls)
+	}
+	e.breakerMu.Lock()
+	b := e.breakers["small"]
+	b.until = time.Now().Add(-time.Second)
+	e.breakers["small"] = b
+	e.breakerMu.Unlock()
+	if !e.allowModel("small") || e.allowModel("small") {
+		t.Fatal("half-open allowed more than one probe")
+	}
+	e.recordModel("small", false)
+	if !e.allowModel("small") {
+		t.Fatal("successful probe did not close circuit")
+	}
+}
+
+func TestFallbackKeepsToolResultWithoutReexecutingTool(t *testing.T) {
+	m := &policyModel{}
+	executions := 0
+	m.fn = func(_ context.Context, p anthropic.MessageNewParams, _ func(string) error) (*anthropic.Message, error) {
+		if len(m.calls) == 1 {
+			return mustMessage(t, `{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"tool-1","name":"act","input":{}}]}`), nil
+		}
+		if p.Model == "small" {
+			return nil, &anthropic.Error{StatusCode: 503}
+		}
+		if len(p.Messages) != 3 {
+			t.Fatal("lost tool transcript", len(p.Messages))
+		}
+		return good(t), nil
+	}
+	e := policyEngine(t, m, nil)
+	e.toolDefinitions["npc"] = BuildTools([]anthropic.ToolParam{{Name: "act", InputSchema: anthropic.ToolInputSchemaParam{Type: "object"}}})
+	e.toolHandlers["npc"]["act"] = func(context.Context, Scope, map[string]any) (string, error) {
+		executions++
+		return "action committed", nil
+	}
+	_, err := e.RunTurn(context.Background(), policyRequest())
+	if err != nil || executions != 1 {
+		t.Fatal(err, executions, m.calls)
+	}
+}
+
+func TestSDKRetriesDisabledAndSSEOverloadClassified(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(503)
+		_, _ = io.WriteString(w, `{"type":"error","error":{"type":"overloaded_error","message":"busy"}}`)
+	}))
+	defer server.Close()
+	client := anthropic.NewClient(option.WithAPIKey("test"), option.WithBaseURL(server.URL))
+	llm := &LLM{Client: &client}
+	_, err := llm.Generate(context.Background(), anthropic.MessageNewParams{Model: "test", MaxTokens: 10, Messages: []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock("hello"))}})
+	if err == nil || calls != 1 {
+		t.Fatal("SDK multiplied attempts", calls, err)
+	}
+	var streamErr anthropic.Error
+	if err := json.Unmarshal([]byte(`{"error":{"type":"overloaded_error"}}`), &streamErr); err != nil {
+		t.Fatal(err)
+	}
+	streamErr.StatusCode = 200
+	code, retry, fallback := classify(&streamErr)
+	if code != "unavailable" || !retry || !fallback {
+		t.Fatal("SSE overload not retryable", code)
+	}
+}
+
+func TestAuthenticationFailureDoesNotEventuallyTriggerFallback(t *testing.T) {
+	m := &policyModel{fn: func(context.Context, anthropic.MessageNewParams, func(string) error) (*anthropic.Message, error) {
+		return nil, &anthropic.Error{StatusCode: 401}
+	}}
+	e := policyEngine(t, m, nil)
+	for i := 0; i < 5; i++ {
+		_, _ = e.RunTurn(context.Background(), policyRequest())
+	}
+	if strings.Join(m.calls, ",") != "small,small,small,small,small" {
+		t.Fatal("auth failures caused fallback", m.calls)
+	}
+}

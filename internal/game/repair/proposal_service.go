@@ -43,9 +43,8 @@ func CreateRepairProposalTx(
 	if worldID == "" || req.ID == "" {
 		return RepairProposal{}, fmt.Errorf("world id and proposal id are required")
 	}
-	if req.PriceCoins < 0 || req.MaterialCount <= 0 ||
-		req.DurationMinutes < 1 || req.DurationMinutes > 1440 {
-		return RepairProposal{}, fmt.Errorf("invalid repair terms")
+	if req.MethodID == "" || req.MethodRevision < 1 || req.NeedRevision < 1 {
+		return RepairProposal{}, fmt.Errorf("repair method and need versions are required")
 	}
 
 	if err := CheckRepairNegotiation(
@@ -60,6 +59,9 @@ func CreateRepairProposalTx(
 		CartID:          transport.AbandonedCartID,
 		PayerNPCID:      "merchant",
 		WorkerNPCID:     "blacksmith",
+		MethodID:        req.MethodID,
+		MethodRevision:  req.MethodRevision,
+		NeedRevision:    req.NeedRevision,
 		PriceCoins:      req.PriceCoins,
 		MaterialCount:   req.MaterialCount,
 		DurationMinutes: req.DurationMinutes,
@@ -67,18 +69,30 @@ func CreateRepairProposalTx(
 		Revision:        1,
 	}
 
+	if _, err := ValidateRepairProposalMethod(p); err != nil {
+		return RepairProposal{}, err
+	}
+	if _, err := validateRepairNeedRevision(ctx, tx, p); err != nil {
+		return RepairProposal{}, err
+	}
+	if err := validateRepairWorkerResources(ctx, tx, p); err != nil {
+		return RepairProposal{}, err
+	}
+
 	result, err := tx.ExecContext(ctx, `
 		INSERT INTO repair_proposals (
 			world_id, id, cart_id,
 			payer_npc_id, worker_npc_id,
+			method_id, method_revision, need_revision,
 			price_coins, material_count, duration_minutes,
 			payer_confirmed, worker_confirmed, status, revision
 		)
-		SELECT ?, ?, id, ?, ?, ?, ?, ?, 0, 0, 'proposed', 1
+		SELECT ?, ?, id, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 'proposed', 1
 		FROM carts
 		WHERE world_id = ? AND id = ? AND repair_status = 'damaged'
 	`,
 		p.WorldID, p.ID, p.PayerNPCID, p.WorkerNPCID,
+		p.MethodID, p.MethodRevision, p.NeedRevision,
 		p.PriceCoins, p.MaterialCount, p.DurationMinutes,
 		worldID, p.CartID,
 	)
@@ -166,6 +180,12 @@ func ConfirmRepairProposalTx(
 		p.Status != RepairProposalStatusConfirmed {
 		return RepairProposal{}, constError.ErrRepairProposalNotConfirmable
 	}
+	if _, err := ValidateRepairProposalMethod(p); err != nil {
+		return RepairProposal{}, err
+	}
+	if _, err := validateRepairNeedRevision(ctx, tx, p); err != nil {
+		return RepairProposal{}, err
+	}
 
 	if actorNPCID == p.PayerNPCID {
 		var received bool
@@ -185,16 +205,27 @@ func ConfirmRepairProposalTx(
 		if !received {
 			return RepairProposal{}, constError.ErrRepairProposalDeliveryDenied
 		}
+		if _, err := validateRepairProposalNeed(ctx, tx, p); err != nil {
+			return RepairProposal{}, err
+		}
+		if err := validateRepairPayerResources(ctx, tx, p); err != nil {
+			return RepairProposal{}, err
+		}
 
-		if p.PayerConfirmed {
+		if p.PayerConfirmed && p.PayerExecutionAuthorized {
 			return p, nil
 		}
 		p.PayerConfirmed = true
+		p.PayerExecutionAuthorized = true
 	} else {
-		if p.WorkerConfirmed {
+		if err := validateRepairWorkerResources(ctx, tx, p); err != nil {
+			return RepairProposal{}, err
+		}
+		if p.WorkerConfirmed && p.WorkerExecutionAuthorized {
 			return p, nil
 		}
 		p.WorkerConfirmed = true
+		p.WorkerExecutionAuthorized = true
 	}
 
 	if p.PayerConfirmed && p.WorkerConfirmed {
@@ -205,12 +236,13 @@ func ConfirmRepairProposalTx(
 		UPDATE repair_proposals
 		SET payer_confirmed = ?,
 			worker_confirmed = ?,
+			payer_execution_authorized = ?, worker_execution_authorized = ?,
 			status = ?,
 			revision = revision + 1
 		WHERE world_id = ? AND id = ?
-			AND revision = ? AND status = 'proposed'
+			AND revision = ? AND status IN ('proposed','confirmed')
 	`,
-		p.PayerConfirmed, p.WorkerConfirmed, p.Status,
+		p.PayerConfirmed, p.WorkerConfirmed, p.PayerExecutionAuthorized, p.WorkerExecutionAuthorized, p.Status,
 		worldID, proposalID, expectedRevision,
 	)
 	if err != nil {

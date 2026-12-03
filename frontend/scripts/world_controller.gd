@@ -35,6 +35,7 @@ var _cart_callback: JavaScriptObject
 var _cart_client: JavaScriptObject
 var _player_was_processing := true
 var inventory
+var memory_journal
 var cart_inspected := false
 var cart_claimed := false
 var _cart_action := "inspect"
@@ -201,6 +202,9 @@ func _ready() -> void:
 	npc_sync.api_url = base_url + "/api/npcs/positions"
 
 	add_child(npc_sync)
+	memory_journal = preload("res://scripts/memory_journal.gd").new()
+	memory_journal.base_url = base_url
+	add_child(memory_journal)
 
 
 
@@ -256,6 +260,8 @@ func update_camera_zoom() -> void:
 	camera.force_update_scroll()
 
 func after_player_move(previous_position: Vector2) -> void:
+	if is_instance_valid(memory_journal) and memory_journal.is_open():
+		return
 	if is_instance_valid(inventory) and inventory.is_open():
 		update_hint()
 		return
@@ -291,7 +297,7 @@ func is_dialogue_open() -> bool:
 	return is_instance_valid(dialogue) and dialogue.active
 
 func is_ui_blocked() -> bool:
-	return is_dialogue_open() or (is_instance_valid(inventory) and inventory.is_open()) or cart_sync_busy
+	return is_dialogue_open() or (is_instance_valid(inventory) and inventory.is_open()) or cart_sync_busy or (is_instance_valid(memory_journal) and memory_journal.is_open())
 
 func dialogue_target() -> StaticBody2D:
 	var closest := INF

@@ -4,13 +4,28 @@ import (
 	"context"
 	"cybertown/internal/agent/engine"
 	"cybertown/internal/game/actor"
+	"cybertown/internal/game/memory"
 	"fmt"
+	"log"
 
 	"github.com/anthropics/anthropic-sdk-go"
 )
 
 type Agent struct {
 	Engine *engine.Engine
+	Memory *memory.Service
+}
+
+func (a *Agent) memoryPrompt(ctx context.Context, worldID, playerID, npcID, query string) string {
+	if a.Memory == nil {
+		return ""
+	}
+	result, err := a.Memory.Recall(ctx, memory.Scope{WorldID: worldID, PlayerID: playerID, Kind: "npc", OwnerID: npcID}, query, 6)
+	if err != nil {
+		log.Printf("NPC memory lookup unavailable npc=%s", npcID)
+		return ""
+	}
+	return memory.Prompt(result.Entries)
 }
 
 func (a *Agent) Reply(
@@ -43,7 +58,7 @@ func (a *Agent) Reply(
 			SessionID: conversationID,
 			TurnID:    req.RequestID,
 		},
-		SystemPrompt: BuildSystemPrompt(character, player, facts),
+		SystemPrompt: BuildSystemPrompt(character, player, facts) + a.memoryPrompt(ctx, character.WorldID, player.ID, character.ID, req.Message),
 		Messages:     history,
 		Input:        req.Message,
 		ToolSet:      "npc",

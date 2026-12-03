@@ -491,6 +491,8 @@ func _on_stream_event(id: String, event: String, data: Dictionary) -> void:
 				footer_label.text = "回复已收到，但缺少报价数据，请刷新报价。"
 		"error":
 			_fail_request(str(data.get("message", data.get("error", "网络请求失败。"))))
+			if bool(data.get("refresh_required", false)):
+				footer_label.text = "请先在委托、维修协商或背包中刷新状态，避免重复操作。"
 
 func _update_reply(text: String) -> void:
 	if reply_index >= 0 and reply_index < messages.size():

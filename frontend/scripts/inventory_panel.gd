@@ -104,6 +104,8 @@ func is_open() -> bool:
 	return is_instance_valid(panel) and panel.visible
 
 func toggle() -> void:
+	if is_instance_valid(get_parent().get("memory_journal")) and get_parent().memory_journal.is_open():
+		return
 	if get_parent().is_dialogue_open() or get_parent().cart_sync_busy:
 		return
 	panel.visible = not panel.visible

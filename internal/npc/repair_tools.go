@@ -42,7 +42,18 @@ func getMyRepairResources(
 		return "", err
 	}
 
-	raw, err := json.Marshal(items)
+	var value any = items
+	if scope.AgentID == "blacksmith" {
+		value = struct {
+			OwnItems []inventory.NPCInventoryItem `json:"own_items"`
+			Methods  []repair.RepairMethod        `json:"repair_methods"`
+		}{
+			OwnItems: items,
+			Methods:  repair.RepairMethods(),
+		}
+	}
+
+	raw, err := json.Marshal(value)
 	if err != nil {
 		return "", fmt.Errorf(
 			"encode repair resources: %w", err,
@@ -75,9 +86,8 @@ func proposeCartRepair(
 
 	// 使用指针区分“没有传参数”和“费用为零”。
 	var args struct {
-		PriceCoins      *int64 `json:"price_coins"`
-		MaterialCount   *int64 `json:"material_count"`
-		DurationMinutes *int64 `json:"duration_minutes"`
+		MethodID   string `json:"method_id"`
+		PriceCoins *int64 `json:"price_coins"`
 	}
 
 	rawInput, err := json.Marshal(input)
@@ -96,21 +106,28 @@ func proposeCartRepair(
 		)
 	}
 
-	if args.PriceCoins == nil ||
-		args.MaterialCount == nil ||
-		args.DurationMinutes == nil {
+	if args.MethodID == "" || args.PriceCoins == nil {
 		return "", fmt.Errorf(
-			"price_coins, material_count and duration_minutes are required",
+			"method_id and price_coins are required",
 		)
 	}
 
-	if *args.PriceCoins < 0 ||
-		*args.MaterialCount < 1 ||
-		*args.DurationMinutes < 1 ||
-		*args.DurationMinutes > 1440 {
-		return "", fmt.Errorf(
-			"invalid repair proposal terms",
-		)
+	method, err := repair.GetRepairMethod(args.MethodID)
+	if err != nil {
+		return "", err
+	}
+	if err := repair.ValidateRepairMethodTerms(
+		method.ID, method.Revision, *args.PriceCoins,
+		method.MaterialCount, method.DurationMinutes,
+	); err != nil {
+		return "", err
+	}
+	need, err := repair.GetRepairNeed(
+		ctx, db, scope.WorldID,
+		"abandoned_cart", "merchant",
+	)
+	if err != nil {
+		return "", err
 	}
 
 	// 同一角色、同一玩家、同一轮使用同一个提议 ID。
@@ -135,9 +152,12 @@ func proposeCartRepair(
 	switch {
 	case err == nil:
 		// 重试只能复用相同条款，不能覆盖已经保存的报价。
-		if proposal.PriceCoins != *args.PriceCoins ||
-			proposal.MaterialCount != *args.MaterialCount ||
-			proposal.DurationMinutes != *args.DurationMinutes {
+		if proposal.MethodID != method.ID ||
+			proposal.MethodRevision != method.Revision ||
+			proposal.NeedRevision != need.Revision ||
+			proposal.PriceCoins != *args.PriceCoins ||
+			proposal.MaterialCount != method.MaterialCount ||
+			proposal.DurationMinutes != method.DurationMinutes {
 			return "", fmt.Errorf(
 				"this turn already created a different repair proposal",
 			)
@@ -150,9 +170,12 @@ func proposeCartRepair(
 			scope.WorldID,
 			repair.CreateRepairProposalRequest{
 				ID:              proposalID,
+				MethodID:        method.ID,
+				MethodRevision:  method.Revision,
+				NeedRevision:    need.Revision,
 				PriceCoins:      *args.PriceCoins,
-				MaterialCount:   *args.MaterialCount,
-				DurationMinutes: *args.DurationMinutes,
+				MaterialCount:   method.MaterialCount,
+				DurationMinutes: method.DurationMinutes,
 			},
 		)
 		if err != nil {
@@ -241,11 +264,15 @@ func proposeCartRepair(
 
 	log.Printf(
 		"NPC repair offer turn=%s npc=%s proposal=%s "+
+			"method=%s method_revision=%d need_revision=%d "+
 			"price=%d materials=%d minutes=%d "+
 			"worker_confirmed=%t payer_confirmed=%t status=%s",
 		scope.TurnID,
 		scope.AgentID,
 		proposal.ID,
+		proposal.MethodID,
+		proposal.MethodRevision,
+		proposal.NeedRevision,
 		proposal.PriceCoins,
 		proposal.MaterialCount,
 		proposal.DurationMinutes,

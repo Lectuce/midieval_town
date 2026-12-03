@@ -24,8 +24,11 @@ func GetRepairProposal(
 		SELECT
 			world_id, id, cart_id,
 			payer_npc_id, worker_npc_id,
+			COALESCE(method_id, ''), COALESCE(method_revision, 0),
+			COALESCE(need_revision, 0),
 			price_coins, material_count, duration_minutes,
 			payer_confirmed, worker_confirmed,
+			payer_execution_authorized, worker_execution_authorized,
 			status, COALESCE(repair_job_id, ''), revision
 		FROM repair_proposals
 		WHERE world_id = ? AND id = ?
@@ -35,11 +38,16 @@ func GetRepairProposal(
 		&proposal.CartID,
 		&proposal.PayerNPCID,
 		&proposal.WorkerNPCID,
+		&proposal.MethodID,
+		&proposal.MethodRevision,
+		&proposal.NeedRevision,
 		&proposal.PriceCoins,
 		&proposal.MaterialCount,
 		&proposal.DurationMinutes,
 		&proposal.PayerConfirmed,
 		&proposal.WorkerConfirmed,
+		&proposal.PayerExecutionAuthorized,
+		&proposal.WorkerExecutionAuthorized,
 		&proposal.Status,
 		&proposal.RepairJobID,
 		&proposal.Revision,

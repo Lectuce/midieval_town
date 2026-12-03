@@ -1,5 +1,7 @@
 extends VBoxContainer
 
+const Presentation = preload("res://scripts/meeting_presentation.gd")
+
 signal proposal_changed(proposal: Dictionary)
 
 var _base_url := ""
@@ -8,6 +10,7 @@ var _session: Dictionary = {}
 var _allowed := false
 var _busy := false
 var _loaded := false
+var _generation := 0
 
 var _operation := ""
 var _pending_session := ""
@@ -80,12 +83,6 @@ func _ready() -> void:
 	_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	add_child(_notice)
 
-	_http = HTTPRequest.new()
-	_http.timeout = 15.0
-	_http.body_size_limit = 262144
-	_http.request_completed.connect(_on_response)
-	add_child(_http)
-
 	_timer = Timer.new()
 	_timer.wait_time = 1.5
 	_timer.timeout.connect(_poll)
@@ -98,6 +95,7 @@ func _ready() -> void:
 func configure(base_url: String, card: Dictionary, allowed: bool) -> void:
 	var next_base := base_url.trim_suffix("/")
 	if _base_url != next_base:
+		_cancel_http()
 		_loaded = false
 		_session.clear()
 		_last_proposal_stamp = ""
@@ -124,12 +122,7 @@ func _eligible() -> bool:
 
 
 func _actor_name(actor: String) -> String:
-	return str({
-		"merchant": "马丁",
-		"blacksmith": "罗兰",
-		"player-1": "你",
-		"game_service": "会面"
-	}.get(actor, actor))
+	return Presentation.actor_name(actor)
 
 
 func _render() -> void:
@@ -137,6 +130,7 @@ func _render() -> void:
 		return
 
 	_button.text = "会面已经发起" if _active() else "邀请双方当面商量"
+	_button.visible = _active() or _eligible()
 	_button.disabled = (
 		_busy
 		or not _allowed
@@ -150,34 +144,9 @@ func _render() -> void:
 	_view_button.disabled = _base_url.is_empty()
 
 	var state := str(_session.get("status", ""))
-	var descriptions := {
-		"inviting": "正在等待双方回应。",
-		"travelling": "双方愿意赴约，正在前往会面地点。",
-		"discussing": "双方正在商量。",
-		"agreed": "双方已同意报价，尚未代表已经开工。",
-		"blocked": "本次商量没有继续。",
-		"cancelled": "本次会面已结束。",
-		"failed": "本次协商处理失败。"
-	}
 	var lines := PackedStringArray()
-
-	if _session.is_empty():
-		lines.append("发出邀请后，由马丁和罗兰决定是否赴约。")
-	else:
-		lines.append(str(descriptions.get(state, "正在查询会面。")))
-
-		var next_actor := str(_session.get("next_actor_id", ""))
-		if state == "discussing":
-			lines.append(
-				"等待%s回应。" % _actor_name(next_actor)
-				if not next_actor.is_empty()
-				else "正在安排下一次交谈。"
-			)
-
-		var reason := str(_session.get("end_reason", ""))
-		if not reason.is_empty():
-			lines.append(reason)
-
+	lines.append(Presentation.session_text(_session))
+	if state in ["inviting", "travelling"]:
 		var participants = _session.get("participants", [])
 		if participants is Array:
 			for value in participants:
@@ -198,27 +167,17 @@ func _render() -> void:
 
 	_status.text = "\n".join(lines)
 
-	var transcript := PackedStringArray()
 	var messages = _session.get("messages", [])
 	if messages is Array:
-		for value in messages:
-			if not value is Dictionary:
-				continue
-			transcript.append(
-				_actor_name(str(value.get("actor", "")))
-				+ "：" + str(value.get("speech", ""))
-			)
-			var issue := str(value.get("reason", ""))
-			if not issue.is_empty():
-				transcript.append("公开说明：" + issue)
-
-	# 每次替换整个有序快照，不反复追加同一条发言。
-	_transcript.text = "\n\n".join(transcript)
+		Presentation.update_transcript(_transcript, Presentation.transcript(messages))
+	_transcript.visible = not _transcript.text.is_empty()
 
 	var can_speak := state == "discussing" and _allowed and not _busy
 	_input.editable = can_speak
+	_input.get_parent().visible = state == "discussing"
 	_send_button.disabled = not can_speak
 	_cancel_button.disabled = _busy or not _allowed or not _active()
+	_cancel_button.visible = _active()
 
 
 func _invite() -> void:
@@ -246,13 +205,8 @@ func _invite() -> void:
 
 
 func _poll() -> void:
-
 	if is_instance_valid(_meeting_view) and _meeting_view.visible:
-		return	
-
-
-
-
+		return
 	if _busy or not is_visible_in_tree() or _base_url.is_empty():
 		return
 
@@ -318,8 +272,14 @@ func _cancel() -> void:
 
 
 func _send(operation: String, path: String, method: int, data: Dictionary = {}) -> void:
+	_cancel_http()
 	_busy = true
 	_operation = operation
+	_http = HTTPRequest.new()
+	_http.timeout = 15.0
+	_http.body_size_limit = 262144
+	_http.request_completed.connect(_on_response.bind(_generation))
+	add_child(_http)
 	_render()
 
 	var body := "" if method == HTTPClient.METHOD_GET else JSON.stringify(data)
@@ -340,6 +300,8 @@ func _send(operation: String, path: String, method: int, data: Dictionary = {}) 
 
 
 func _accept_session(value: Dictionary) -> void:
+	if str(value.get("id", "")) == str(_session.get("id", "")) and int(value.get("revision", 0)) < int(_session.get("revision", 0)):
+		return
 	_session = value.duplicate(true)
 	_loaded = true
 
@@ -349,20 +311,34 @@ func _accept_session(value: Dictionary) -> void:
 			str(proposal.get("id", "")) + "|"
 			+ str(proposal.get("revision", 0)) + "|"
 			+ str(value.get("delivered", false))
+			+ "|" + JSON.stringify(value.get("execution", {}))
 		)
 		if stamp != _last_proposal_stamp:
 			_last_proposal_stamp = stamp
-			var card: Dictionary = proposal.duplicate(true)
-			card["delivered"] = bool(value.get("delivered", false))
-			proposal_changed.emit(card)
+			proposal_changed.emit(current_proposal_card())
+	_render()
+
+
+func current_proposal_card() -> Dictionary:
+	var proposal = _session.get("proposal")
+	if not proposal is Dictionary or proposal.is_empty():
+		return {}
+	var card: Dictionary = proposal.duplicate(true)
+	card["delivered"] = bool(_session.get("delivered", false))
+	if _session.get("execution") is Dictionary:
+		card["execution"] = _session["execution"].duplicate(true)
+	return card
 
 
 func _on_response(
 	result: int,
 	code: int,
 	_headers: PackedStringArray,
-	body: PackedByteArray
+	body: PackedByteArray,
+	generation: int
 ) -> void:
+	if generation != _generation:
+		return
 	_busy = false
 	var data = JSON.parse_string(body.get_string_from_utf8())
 
@@ -443,8 +419,16 @@ func _on_response(
 
 
 func _exit_tree() -> void:
+	_cancel_http()
+
+
+func _cancel_http() -> void:
+	_generation += 1
+	_busy = false
 	if is_instance_valid(_http):
 		_http.cancel_request()
+		_http.queue_free()
+		_http = null
 
 
 func _open_meeting_view() -> void:
@@ -453,6 +437,11 @@ func _open_meeting_view() -> void:
 
 	if not is_instance_valid(_meeting_view):
 		return
+	# Do not leave an older inline GET racing the dialog's fresh snapshot.
+	# Mutation requests finish first so their result is not discarded.
+	if _busy and _operation not in ["latest", "get"]:
+		return
+	_cancel_http()
 
 	_meeting_view.open_view(
 		_base_url,
@@ -461,5 +450,8 @@ func _open_meeting_view() -> void:
 
 
 func close_view() -> void:
+	_cancel_http()
+	_loaded = false
+	_last_proposal_stamp = ""
 	if is_instance_valid(_meeting_view):
 		_meeting_view.close_view()

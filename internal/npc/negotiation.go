@@ -104,9 +104,10 @@ func (a *Agent) RespondToNegotiation(
 
 		只输出一个 JSON 对象，不要 Markdown：
 		{"action":"accept_invitation或decline_invitation","speech":"角色台词"}
-		`,
-		Input:   string(input),
-		ToolSet: "negotiation_invitation",
+		` + a.memoryPrompt(ctx, n.WorldID, n.PlayerID, character.ID, "玩家邀请我与"+counterpart+"商量货车维修"),
+		Input:        string(input),
+		ToolSet:      "negotiation_invitation",
+		ValidateText: func(text string) error { _, err := decodeInvitationDecision(text); return err },
 	})
 	if err != nil {
 		return gamenegotiation.InvitationDecision{}, err
@@ -119,9 +120,13 @@ func (a *Agent) RespondToNegotiation(
 		)
 	}
 
+	return decodeInvitationDecision(result.Text)
+}
+
+func decodeInvitationDecision(text string) (gamenegotiation.InvitationDecision, error) {
 	var decision gamenegotiation.InvitationDecision
 
-	decoder := json.NewDecoder(strings.NewReader(result.Text))
+	decoder := json.NewDecoder(strings.NewReader(text))
 	decoder.DisallowUnknownFields()
 
 	if err := decoder.Decode(&decision); err != nil {

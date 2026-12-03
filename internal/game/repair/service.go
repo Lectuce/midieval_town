@@ -6,9 +6,13 @@ import (
 	"cybertown/internal/game/inventory"
 	"cybertown/internal/game/transport"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 )
+
+var ErrRepairExecutionUnauthorized = errors.New("双方尚未授权按这份报价执行维修")
+var ErrRepairActorBusy = errors.New("维修参与者正在进行其他行动")
 
 func StartCartRepair(
 	ctx context.Context,
@@ -35,34 +39,25 @@ func StartCartRepair(
 		)
 	}
 	defer tx.Rollback()
+	job, err := StartCartRepairTx(ctx, tx, worldID, proposalID, expectedRevision)
+	if err != nil {
+		return RepairJob{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return RepairJob{}, fmt.Errorf("commit cart repair: %w", err)
+	}
+	return job, nil
+}
 
-	// 1. 在事务中读取提议。
-	var proposal RepairProposal
+// The caller owns the transaction. Execution receipt and resource mutations can
+// therefore commit together; callers must roll back on any error.
+func StartCartRepairTx(ctx context.Context, tx *sql.Tx, worldID, proposalID string, expectedRevision int64) (RepairJob, error) {
+	if worldID == "" || proposalID == "" || expectedRevision < 1 {
+		return RepairJob{}, fmt.Errorf("invalid repair execution request")
+	}
 
-	err = tx.QueryRowContext(ctx, `
-		SELECT
-			world_id, id, cart_id,
-			payer_npc_id, worker_npc_id,
-			price_coins, material_count, duration_minutes,
-			payer_confirmed, worker_confirmed,
-			status, COALESCE(repair_job_id, ''), revision
-		FROM repair_proposals
-		WHERE world_id = ? AND id = ?
-	`, worldID, proposalID).Scan(
-		&proposal.WorldID,
-		&proposal.ID,
-		&proposal.CartID,
-		&proposal.PayerNPCID,
-		&proposal.WorkerNPCID,
-		&proposal.PriceCoins,
-		&proposal.MaterialCount,
-		&proposal.DurationMinutes,
-		&proposal.PayerConfirmed,
-		&proposal.WorkerConfirmed,
-		&proposal.Status,
-		&proposal.RepairJobID,
-		&proposal.Revision,
-	)
+	// 1. 在事务中读取提议，包括修法和需求版本快照。
+	proposal, err := GetRepairProposal(ctx, tx, worldID, proposalID)
 	if err != nil {
 		return RepairJob{}, fmt.Errorf(
 			"load repair proposal: %w", err,
@@ -143,15 +138,32 @@ func StartCartRepair(
 			"repair proposal is not confirmed by both participants",
 		)
 	}
+	if !proposal.PayerExecutionAuthorized || !proposal.WorkerExecutionAuthorized {
+		return RepairJob{}, ErrRepairExecutionUnauthorized
+	}
+	// Meeting completion releases its own activity first. Never overwrite another
+	// action (including a newer meeting) merely because the quote was confirmed.
+	var available int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM npcs
+		WHERE world_id=? AND id IN (?,?) AND current_activity='idle'`,
+		worldID, proposal.PayerNPCID, proposal.WorkerNPCID).Scan(&available); err != nil {
+		return RepairJob{}, err
+	}
+	if available != 2 {
+		return RepairJob{}, ErrRepairActorBusy
+	}
 
-	if proposal.PriceCoins < 0 ||
-		proposal.MaterialCount <= 0 ||
-		proposal.DurationMinutes < 1 ||
-		proposal.DurationMinutes > 1440 ||
-		proposal.PayerNPCID == proposal.WorkerNPCID {
-		return RepairJob{}, fmt.Errorf(
-			"invalid repair proposal terms",
-		)
+	if _, err := ValidateRepairProposalMethod(proposal); err != nil {
+		return RepairJob{}, err
+	}
+	if _, err := validateRepairProposalNeed(ctx, tx, proposal); err != nil {
+		return RepairJob{}, err
+	}
+	if err := validateRepairWorkerResources(ctx, tx, proposal); err != nil {
+		return RepairJob{}, err
+	}
+	if err := validateRepairPayerResources(ctx, tx, proposal); err != nil {
+		return RepairJob{}, err
 	}
 
 	// 4. 当前规则：只有铁匠可以执行维修。
@@ -228,9 +240,10 @@ func StartCartRepair(
 	}
 
 	startedAt = startedAt.UTC()
-	finishAt := startedAt.Add(
-		time.Duration(proposal.DurationMinutes) * time.Minute,
-	)
+	finishAt, err := RepairMethodFinishAt(proposal.MethodID, startedAt)
+	if err != nil {
+		return RepairJob{}, err
+	}
 
 	job := RepairJob{
 		WorldID:     worldID,
@@ -367,6 +380,15 @@ func StartCartRepair(
 	if affected != 1 {
 		return RepairJob{}, constError.ErrRepairProposalRevisionConflict
 	}
+	result, err = tx.ExecContext(ctx, `UPDATE npcs SET current_activity=?, revision=revision+1
+		WHERE world_id=? AND id=? AND current_activity='idle'`,
+		"repairing:"+job.ID, worldID, proposal.WorkerNPCID)
+	if err != nil {
+		return RepairJob{}, err
+	}
+	if count, err := result.RowsAffected(); err != nil || count != 1 {
+		return RepairJob{}, ErrRepairActorBusy
+	}
 
 	// 11. 更新世界版本。
 	_, err = tx.ExecContext(ctx, `
@@ -377,13 +399,6 @@ func StartCartRepair(
 	if err != nil {
 		return RepairJob{}, fmt.Errorf(
 			"update repair world revision: %w", err,
-		)
-	}
-
-	// 全部成功后才提交。
-	if err := tx.Commit(); err != nil {
-		return RepairJob{}, fmt.Errorf(
-			"commit cart repair: %w", err,
 		)
 	}
 

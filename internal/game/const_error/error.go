@@ -54,6 +54,22 @@ var (
 	ErrRepairProposalDeliveryDenied = errors.New(
 		"repair proposal delivery denied",
 	)
+
+	ErrRepairProposalLegacy = errors.New(
+		"legacy repair proposal requires a new formal offer",
+	)
+
+	ErrRepairMethodRevisionConflict = errors.New(
+		"repair method revision conflict",
+	)
+
+	ErrRepairNeedRevisionConflict = errors.New(
+		"repair need revision conflict",
+	)
+
+	ErrRepairNeedRejected = errors.New(
+		"repair proposal violates payer hard constraints",
+	)
 )
 
 var ErrWorldRevisionConflict = errors.New(

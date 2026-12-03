@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
-	"strings"
 	"time"
 
 	"github.com/anthropics/anthropic-sdk-go"
@@ -38,13 +37,14 @@ func (e *Engine) RunTurn(ctx context.Context, req TurnRequest) (TurnResult, erro
 	}
 
 	round := 0
+	budget := &turnBudget{}
 
 	for {
 		round++
 		if round > e.config.MaxRounds {
 			return TurnResult{
 				Messages: messages,
-			}, fmt.Errorf("maximum agent rounds exceeded: %v", e.config.MaxRounds)
+			}, &Failure{Code: "budget_exhausted", Partial: budget.exposed, Effects: budget.tools}
 		}
 
 		toolParams, ok := e.toolDefinitions[req.ToolSet]
@@ -67,88 +67,31 @@ func (e *Engine) RunTurn(ctx context.Context, req TurnRequest) (TurnResult, erro
 			Tools:    tools,
 		}
 
-		var response *anthropic.Message
-		var err error
-
-		if req.OnText != nil {
-			streamingModel, ok := e.model.(StreamingModel)
-			if !ok {
-				return TurnResult{}, fmt.Errorf(
-					"model does not support streaming",
-				)
-			}
-			response, err = streamingModel.GenerateStream(
-				runCtx,
-				params,
-				req.OnText,
-			)
-		} else {
-			response, err = e.model.Generate(runCtx, params)
-		}
+		response, err := e.generate(runCtx, req, params, budget)
 
 		if err != nil {
 			return TurnResult{
 				Messages: messages,
-			}, fmt.Errorf("llm response: %v", err)
-		}
-
-		if response == nil {
-			return TurnResult{
-				Messages: messages,
-			}, fmt.Errorf("llm return nil response")
+			}, fmt.Errorf("llm response: %w", err)
 		}
 
 		elapsed := time.Since(started)
 
-		if err != nil {
-			log.Printf(
-				"NPC model turn=%s round=%d elapsed=%s failed",
-				req.Scope.TurnID,
-				round,
-				elapsed,
-			)
-		} else if response != nil {
-			log.Printf(
-				"NPC model turn=%s round=%d elapsed=%s stop=%s input_tokens=%d output_tokens=%d",
-				req.Scope.TurnID,
-				round,
-				elapsed,
-				response.StopReason,
-				response.Usage.InputTokens,
-				response.Usage.OutputTokens,
-			)
-		}
+		log.Printf(
+			"NPC model turn=%s round=%d elapsed=%s stop=%s input_tokens=%d output_tokens=%d",
+			req.Scope.TurnID, round, elapsed, response.StopReason,
+			response.Usage.InputTokens, response.Usage.OutputTokens,
+		)
 
 		messages = append(messages,
 			anthropic.NewAssistantMessage(response.ToParam().Content...),
 		)
 
 		if response.StopReason != anthropic.StopReasonToolUse {
-			parts := make([]string, 0)
-			for _, block := range response.Content {
-				text, ok := block.AsAny().(anthropic.TextBlock)
-				if ok {
-					if text.Text != "" {
-						parts = append(parts, strings.TrimSpace(text.Text))
-					}
-
-				}
-			}
-			var lines string
-			lines = strings.Join(parts, "\n")
-
-			if response.StopReason == anthropic.StopReasonMaxTokens {
-				return TurnResult{
-					Text:       lines,
-					Messages:   messages,
-					StopReason: string(response.StopReason),
-				}, fmt.Errorf("LLM output reached max tokens")
-			}
-
 			return TurnResult{
 				Messages:   messages,
 				StopReason: string(response.StopReason),
-				Text:       lines,
+				Text:       responseText(response),
 			}, nil
 		}
 
@@ -190,6 +133,10 @@ func (e *Engine) RunTurn(ctx context.Context, req TurnRequest) (TurnResult, erro
 					continue
 				}
 
+				if runCtx.Err() != nil {
+					return TurnResult{Messages: messages}, &Failure{Code: "timeout", Partial: budget.exposed, Effects: budget.tools, Cause: runCtx.Err()}
+				}
+				budget.tools = true
 				output, err := hander(runCtx, req.Scope, input)
 				if err != nil {
 					toolResults = append(toolResults,
