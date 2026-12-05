@@ -76,6 +76,7 @@ func (s *Service) PlanDiscussion(
 		不能引用私人聊天、未提供的事件，也不能把玩家的说法当成核实后的条件。
 
 		你只能安排下一次互动，不能直接填写新价格或宣布达成协议。
+		只用 question 表达要送达的问题，不输出 speech 或 terms。
 		不能替玩家承诺金币、材料和劳动。
 		优先安排能够消除具体不确定性或检验真实让步空间的互动。
 		若没有这种互动，选择 end。
@@ -83,7 +84,6 @@ func (s *Service) PlanDiscussion(
 		只输出 JSON，不输出分析：
 		{
 		"action":"ask_clarification或request_counteroffer或end",
-		"speech":"",
 		"topic":"price或materials或duration",
 		"reason":"本次安排的简短理由",
 		"target":"merchant或blacksmith",
@@ -91,8 +91,7 @@ func (s *Service) PlanDiscussion(
 		"evidence_event_ids":["本次依据的公开事件ID"],
 		"goal":"deadline或payment或repair_options或revised_terms",
 		"question":"向目标角色提出的具体问题或反报价请求",
-		"purpose":"这个问题要消除的信息缺口",
-		"terms":null
+		"purpose":"这个问题要消除的信息缺口"
 		}
 		end 时 topic、target、goal、question、purpose 为空，仍需来源和依据。
 		reason、question、purpose 分别不超过256个字符。
@@ -100,11 +99,8 @@ func (s *Service) PlanDiscussion(
 		Input:   string(raw),
 		ToolSet: "director",
 		ValidateText: func(text string) error {
-			d, err := gamenegotiation.DecodeDiscussionDecision(text)
-			if err != nil {
-				return err
-			}
-			return gamenegotiation.ValidateDiscussionDecision(input, d)
+			_, err := gamenegotiation.DecodeDiscussionModelOutput(input, text)
+			return err
 		},
 	})
 	if err != nil {
@@ -116,9 +112,5 @@ func (s *Service) PlanDiscussion(
 		)
 	}
 
-	d, err := gamenegotiation.DecodeDiscussionDecision(result.Text)
-	if err != nil {
-		return d, err
-	}
-	return d, gamenegotiation.ValidateDiscussionDecision(input, d)
+	return gamenegotiation.DecodeDiscussionModelOutput(input, result.Text)
 }

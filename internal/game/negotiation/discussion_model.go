@@ -201,64 +201,70 @@ func ValidateDiscussionDecision(
 		}
 	}
 	if !allowed {
-		return ErrDiscussionInput
+		return invalidDiscussion("action_not_allowed")
 	}
 
 	if input.Kind == DiscussionDirector {
 		if err := validateDirectorReferences(input, d); err != nil {
-			return err
+			return invalidDiscussion("invalid_director_references")
 		}
 		if len(d.Disclose) != 0 {
-			return ErrDiscussionInput
+			return invalidDiscussion("director_disclosure_forbidden")
 		}
 		if d.Action != "end" && (!discussionTextOK(d.Question) || !discussionTextOK(d.Purpose)) {
-			return ErrDiscussionInput
+			return invalidDiscussion("invalid_question_or_purpose")
 		}
-		if !discussionTextOK(d.Reason) || d.Speech != "" || d.Terms != nil {
-			return ErrDiscussionInput
+		if !discussionTextOK(d.Reason) {
+			return invalidDiscussion("invalid_director_reason")
+		}
+		if d.Speech != "" {
+			return invalidDiscussion("director_speech_forbidden")
+		}
+		if d.Terms != nil {
+			return invalidDiscussion("director_terms_forbidden")
 		}
 		if d.Action == "end" {
 			if d.Target != "" || d.Topic != "" || d.Question != "" || d.Purpose != "" || d.Goal != "" {
-				return ErrDiscussionInput
+				return invalidDiscussion("end_has_interaction_fields")
 			}
 			return nil
 		}
 		if !discussionTopicOK(d.Topic) {
-			return ErrDiscussionInput
+			return invalidDiscussion("invalid_topic")
 		}
 		if d.Target != "merchant" && d.Target != "blacksmith" {
-			return ErrDiscussionInput
+			return invalidDiscussion("invalid_director_target")
 		}
 		if d.Action == "request_counteroffer" && d.Target != "blacksmith" {
-			return ErrDiscussionInput
+			return invalidDiscussion("counteroffer_target_must_be_worker")
 		}
 		if !discussionGoalOK(d) {
-			return ErrDiscussionInput
+			return invalidDiscussion("invalid_director_goal")
 		}
 		return nil
 	}
 
 	if !discussionTextOK(d.Speech) || d.Target != "" {
-		return ErrDiscussionInput
+		return invalidDiscussion("invalid_npc_speech_or_target")
 	}
 	if d.Question != "" || d.Purpose != "" || d.Goal != "" || d.SourceEventID != "" || len(d.EvidenceEventIDs) != 0 {
-		return ErrDiscussionInput
+		return invalidDiscussion("npc_director_fields_forbidden")
 	}
 	if input.Request != nil {
-		if d.ReplyToEventID != input.Request.EventID || input.Request.Target != input.ActorID {
-			return ErrDiscussionInput
+		if input.Request.EventID == "" || d.ReplyToEventID != input.Request.EventID || input.Request.Target != input.ActorID {
+			return invalidDiscussion("reply_request_mismatch")
 		}
 	} else if d.ReplyToEventID != "" {
-		return ErrDiscussionInput
+		return invalidDiscussion("unexpected_reply_event")
 	}
 	if _, err := resolveDisclosures(input, d.Disclose); err != nil {
-		return err
+		return invalidDiscussion("invalid_disclosure")
 	}
 
 	switch d.Action {
 	case "request_change", "clarify":
 		if !discussionTopicOK(d.Topic) || !discussionTextOK(d.Reason) {
-			return ErrDiscussionInput
+			return invalidDiscussion("invalid_npc_topic_or_reason")
 		}
 	case "counteroffer":
 		if d.Terms == nil ||
@@ -270,16 +276,16 @@ func ValidateDiscussionDecision(
 				d.Terms.MaterialCount,
 				d.Terms.DurationMinutes,
 			) != nil {
-			return ErrDiscussionInput
+			return invalidDiscussion("invalid_repair_terms_or_revision")
 		}
 	case "accept_proposal", "withdraw":
 		if d.Topic != "" || d.Reason != "" {
-			return ErrDiscussionInput
+			return invalidDiscussion("unexpected_topic_or_reason")
 		}
 	}
 
 	if d.Action != "counteroffer" && d.Terms != nil {
-		return ErrDiscussionInput
+		return invalidDiscussion("terms_without_counteroffer")
 	}
 	return nil
 }

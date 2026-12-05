@@ -157,6 +157,19 @@ latency_ms, input_tokens, output_tokens, cost, currency
 
 ## 输出文件
 
+协商调用的 `decision_valid` 使用与生产 Agent 相同的模型输出适配与校验逻辑，
+并要求响应正常结束。NPC 的回复关联由已领取的请求绑定；导演只送达 `question`。
+旧格式的 NPC `reply_to_event_id` 和导演 `speech` 不参与执行，但原始返回完整保留在
+`calls[].output`；这不是对模型原始 JSON 字段遵循率的评分。失败时
+`calls[].validation_error` 记录具体校验原因，`live.log` 记录服务端校验原因代码。
+因此与早期直接校验原始通用决策结构的结果比较时，要注明输出协议发生了变化。
+
+`internal/game/negotiation/testdata/mini_review.json` 和 `mini_director.json`
+来自 2026-12-05 两次真实轻量模型失败（文件内保留来源路径）。回归测试验证原故障、
+关联绑定、问题送达与自主回应的事件链，并检查非法条款、来源和权限仍被拒绝。
+后续回应为测试脚本构造；这些回放不会调用模型，也不能计入在线成功率。
+离线评测会自动运行这些 Go 测试；原始结果目录不修改，真实模型复测应生成新目录。
+
 - `manifest.json` / `cases.json`：本次数据与环境快照。
 - `rules.jsonl` / `rules-summary.json` / `evaluator-tests.log`：确定性验证证据。
 - `live.jsonl`：逐次模型请求usage、实际工具、结构化决定、公开面板及前后状态；不保存思考块。

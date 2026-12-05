@@ -66,8 +66,13 @@ func (r *Recorder) call(ctx context.Context, p anthropic.MessageNewParams, cb fu
 					text += b.Text
 				}
 			}
-			dec, e := neg.DecodeDiscussionDecision(text)
-			valid = e == nil && neg.ValidateDiscussionDecision(*r.DecisionInput, dec) == nil
+			_, e := neg.DecodeDiscussionModelOutput(*r.DecisionInput, text)
+			valid = e == nil && m.StopReason == anthropic.StopReasonEndTurn
+			if e != nil {
+				row["validation_error"] = e.Error()
+			} else if m.StopReason != anthropic.StopReasonEndTurn {
+				row["validation_error"] = "incomplete_model_output"
+			}
 		}
 		row["decision_valid"] = valid
 	}

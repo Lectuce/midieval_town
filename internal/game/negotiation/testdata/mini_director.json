@@ -1,0 +1,62 @@
+{
+  "source": "eval-results/20261205T162141.912654Z/live.jsonl",
+  "case_id": "director_dispute",
+  "model": "doubao-seed-2.0-mini",
+  "input": {
+    "source_event_id": "discussion-009ccfd9ed88ccbfdb386d74bf1353ea",
+    "dispute_event_id": "discussion-009ccfd9ed88ccbfdb386d74bf1353ea",
+    "information_version": "7cf807d9ed01837c30d95940fef38765ccedbd5612260f6557c8ff9e7e2eed77",
+    "game_time": "1348-05-01T08:00:00Z",
+    "kind": "director",
+    "actor_id": "town-director",
+    "topic": "price",
+    "proposal": {
+      "world_id": "w",
+      "id": "p",
+      "cart_id": "abandoned_cart",
+      "payer_npc_id": "merchant",
+      "worker_npc_id": "blacksmith",
+      "method_id": "replace_parts",
+      "method_revision": 1,
+      "need_revision": 1,
+      "price_coins": 5,
+      "material_count": 3,
+      "duration_minutes": 60,
+      "payer_confirmed": false,
+      "worker_confirmed": true,
+      "payer_execution_authorized": false,
+      "worker_execution_authorized": true,
+      "status": "proposed",
+      "revision": 2
+    },
+    "history": [
+      {
+        "event_id": "discussion-9546265abd2fe6503e052fc2c61e2506",
+        "source_kind": "system",
+        "seq": 1,
+        "actor": "game_service",
+        "speech": "罗兰向马丁出示维修报价：工钱5枚钱币，罗兰提供3份材料，工时60分钟。"
+      },
+      {
+        "event_id": "discussion-009ccfd9ed88ccbfdb386d74bf1353ea",
+        "reply_to_event_id": "discussion-515d772fa7f59252c4b030dc1252a7de",
+        "source_kind": "npc",
+        "seq": 3,
+        "actor": "merchant",
+        "speech": "这笔工钱超出了我的预期，想看看有没有其他办法。",
+        "action": "request_change",
+        "topic": "price",
+        "reason": "希望讨论费用"
+      }
+    ],
+    "allowed_actions": [
+      "ask_clarification",
+      "request_counteroffer",
+      "end"
+    ],
+    "remaining_reviews": 2,
+    "remaining_calls": 6,
+    "remaining_director_calls": 1
+  },
+  "output": "{\n\"action\":\"ask_clarification\",\n\"speech\":\"请问您能告知可接受的工钱上限是多少吗？\",\n\"topic\":\"price\",\n\"reason\":\"商户表示当前维修报价的工钱超出预期，希望有替代方案，需澄清商户可接受的价格范围\",\n\"target\":\"merchant\",\n\"source_event_id\":\"discussion-009ccfd9ed88ccbfdb386d74bf1353ea\",\n\"evidence_event_ids\":[\"discussion-9546265abd2fe6503e052fc2c61e2506\",\"discussion-009ccfd9ed88ccbfdb386d74bf1353ea\"],\n\"goal\":\"payment\",\n\"question\":\"您能说明您可以接受的工钱上限具体是多少吗？\",\n\"purpose\":\"消除商户可接受价格的信息缺口，以便探索可行的调整空间\",\n\"terms\":null\n}"
+}

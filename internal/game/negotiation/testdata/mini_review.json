@@ -1,0 +1,71 @@
+{
+  "source": "eval-results/20261205T162109.421274Z/live.jsonl",
+  "case_id": "meeting_normal",
+  "model": "doubao-seed-2.0-mini",
+  "input": {
+    "source_event_id": "discussion-9546265abd2fe6503e052fc2c61e2506",
+    "dispute_event_id": "",
+    "information_version": "7cf807d9ed01837c30d95940fef38765ccedbd5612260f6557c8ff9e7e2eed77",
+    "game_time": "1348-05-01T08:00:00Z",
+    "kind": "review",
+    "actor_id": "merchant",
+    "topic": "",
+    "proposal": {
+      "world_id": "w",
+      "id": "p",
+      "cart_id": "abandoned_cart",
+      "payer_npc_id": "merchant",
+      "worker_npc_id": "blacksmith",
+      "method_id": "replace_parts",
+      "method_revision": 1,
+      "need_revision": 1,
+      "price_coins": 5,
+      "material_count": 3,
+      "duration_minutes": 60,
+      "payer_confirmed": false,
+      "worker_confirmed": true,
+      "payer_execution_authorized": false,
+      "worker_execution_authorized": true,
+      "status": "proposed",
+      "revision": 2
+    },
+    "self": {
+      "repair_need": {
+        "world_id": "w",
+        "cart_id": "abandoned_cart",
+        "payer_npc_id": "merchant",
+        "purpose": "运输铁矿",
+        "needed_by": "1348-05-01T12:00:00Z",
+        "deadline_kind": "preferred",
+        "preferred_price_coins": 4,
+        "max_price_coins": 10,
+        "priority": "cost",
+        "source": "initial",
+        "revision": 1
+      },
+      "name": "马丁",
+      "persona": "马丁是一个精明、务实的杂货商，算账认真，重视说好的价钱和承诺。\n他对货物损失敏感，但不会把每个陌生人都当成骗子。\n他习惯用短句说话，问具体的问题。闲聊时健谈，\n谈到货物和欠款时则直接，不绕弯子。\n他关心“货在哪儿”“东西交给谁了”“钱付过没有”，\n不会把这些事说成处理流程或推进事项。\n\n别人帮了忙，他会道谢；别人抱怨，他会回应抱怨，\n不急着把话题拉回买卖。\n遇到含糊的说法，他会追问一句，而不是长篇解释。\n被反复坚持一件尚未发生的事时，他会更坚定，\n但不会突然辱骂或威胁。\n\n他说话像面对面做买卖的人，朴素、自然，偶尔有一点干脆的幽默。\n不刻意使用文言文、贵族腔或夸张的中世纪称呼。\n一句话说清楚就停，不附加礼貌套话或重复说明。",
+      "background": "经营集市中的杂货生意，也是失踪铁矿货车的收货人。",
+      "coins": 20,
+      "materials": 0
+    },
+    "history": [
+      {
+        "event_id": "discussion-9546265abd2fe6503e052fc2c61e2506",
+        "source_kind": "system",
+        "seq": 1,
+        "actor": "game_service",
+        "speech": "罗兰向马丁出示维修报价：工钱5枚钱币，罗兰提供3份材料，工时60分钟。"
+      }
+    ],
+    "allowed_actions": [
+      "accept_proposal",
+      "request_change",
+      "withdraw"
+    ],
+    "remaining_reviews": 2,
+    "remaining_calls": 7,
+    "remaining_director_calls": 2
+  },
+  "output": "{\"action\":\"request_change\",\"speech\":\"工钱5？我想控制在4枚，能不能调？\",\"topic\":\"price\",\"reason\":\"当前报价的维修费用5枚超出我的预期预算4枚\",\"target\":\"\",\"reply_to_event_id\":\"discussion-9546265abd2fe6503e052fc2c61e2506\",\"disclose\":[\"preferred_price_coins\"],\"terms\":null}"
+}

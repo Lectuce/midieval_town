@@ -144,11 +144,15 @@ func TestAttemptTimeoutAndInvalidOutputHaveBoundedFallback(t *testing.T) {
 		return good(t), nil
 	}}
 	req := policyRequest()
-	req.ValidateText = func(string) error { return errors.New("illegal decision") }
+	validationErr := errors.New("illegal decision")
+	req.ValidateText = func(string) error { return validationErr }
 	_, err := policyEngine(t, m, nil).RunTurn(context.Background(), req)
 	var f *Failure
 	if !errors.As(err, &f) || f.Code != "invalid_output" || len(m.calls) != 2 {
 		t.Fatal(err, m.calls)
+	}
+	if !errors.Is(err, validationErr) || strings.Contains(f.Error(), validationErr.Error()) || strings.Contains(f.PlayerMessage(), validationErr.Error()) {
+		t.Fatal("validation cause must be retained internally without reaching player messages", err)
 	}
 }
 

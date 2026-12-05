@@ -92,9 +92,10 @@ type turnBudget struct {
 	tools    bool
 	fallback bool
 }
-type invalidOutput struct{}
+type invalidOutput struct{ cause error }
 
-func (invalidOutput) Error() string { return "invalid or incomplete model output" }
+func (invalidOutput) Error() string   { return "invalid or incomplete model output" }
+func (e invalidOutput) Unwrap() error { return e.cause }
 
 func classify(err error) (code string, retry bool, switchModel bool) {
 	var invalid invalidOutput
@@ -217,8 +218,10 @@ func (e *Engine) generate(ctx context.Context, req TurnRequest, p anthropic.Mess
 					if result.StopReason != anthropic.StopReasonEndTurn || text == "" {
 						err = invalidOutput{}
 					}
-					if err == nil && req.ValidateText != nil && req.ValidateText(text) != nil {
-						err = invalidOutput{}
+					if err == nil && req.ValidateText != nil {
+						if validationErr := req.ValidateText(text); validationErr != nil {
+							err = invalidOutput{cause: validationErr}
+						}
 					}
 				} else {
 					// Validate shape before any tool handler can execute.
@@ -261,6 +264,10 @@ func (e *Engine) generate(ctx context.Context, req TurnRequest, p anthropic.Mess
 				e.recordModel(name, retry || switchable)
 			}
 			log.Printf("model call task=%s turn=%s model=%s attempt=%d elapsed=%s outcome=%s partial=%t tools=%t", req.ToolSet, req.Scope.TurnID, name, b.calls, time.Since(started), code, b.exposed, b.tools)
+			var validation interface{ ValidationCode() string }
+			if errors.As(err, &validation) {
+				log.Printf("model validation task=%s turn=%s reason=%s", req.ToolSet, req.Scope.TurnID, validation.ValidationCode())
+			}
 			if b.exposed || !switchable {
 				return nil, fail()
 			}
