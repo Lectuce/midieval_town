@@ -23,6 +23,8 @@ internal/agent/.mailboxes
 /frontend/docs/
 /frontend/tests/
 /frontend/.codex-backups/
+/eval-results/
+/scripts/__pycache__/
 .idea/
 .vscode/
 .DS_Store

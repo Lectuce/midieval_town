@@ -1,0 +1,1130 @@
+[
+  {
+    "id": "TestRunTurnReturnsText",
+    "package": "cybertown/internal/agent/engine",
+    "test": "TestRunTurnReturnsText",
+    "layer": "tool",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/agent/engine/engine_test.go#TestRunTurnReturnsText"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestRunTurnExecutesToolThenReturnsText",
+    "package": "cybertown/internal/agent/engine",
+    "test": "TestRunTurnExecutesToolThenReturnsText",
+    "layer": "tool",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/agent/engine/engine_test.go#TestRunTurnExecutesToolThenReturnsText"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestModelRetryFallbackAndTaskRoute",
+    "package": "cybertown/internal/agent/engine",
+    "test": "TestModelRetryFallbackAndTaskRoute",
+    "layer": "tool",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/agent/engine/reliability_test.go#TestModelRetryFallbackAndTaskRoute"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestPermanentErrorsAndCancellationNeverRetry",
+    "package": "cybertown/internal/agent/engine",
+    "test": "TestPermanentErrorsAndCancellationNeverRetry",
+    "layer": "tool",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/agent/engine/reliability_test.go#TestPermanentErrorsAndCancellationNeverRetry"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestStreamingNeverSplicesFallbackAfterVisibleText",
+    "package": "cybertown/internal/agent/engine",
+    "test": "TestStreamingNeverSplicesFallbackAfterVisibleText",
+    "layer": "tool",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/agent/engine/reliability_test.go#TestStreamingNeverSplicesFallbackAfterVisibleText"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestStreamingMayFallbackBeforeFirstText",
+    "package": "cybertown/internal/agent/engine",
+    "test": "TestStreamingMayFallbackBeforeFirstText",
+    "layer": "tool",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/agent/engine/reliability_test.go#TestStreamingMayFallbackBeforeFirstText"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestAttemptTimeoutAndInvalidOutputHaveBoundedFallback",
+    "package": "cybertown/internal/agent/engine",
+    "test": "TestAttemptTimeoutAndInvalidOutputHaveBoundedFallback",
+    "layer": "tool",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/agent/engine/reliability_test.go#TestAttemptTimeoutAndInvalidOutputHaveBoundedFallback"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestModelBudgetAndCircuit",
+    "package": "cybertown/internal/agent/engine",
+    "test": "TestModelBudgetAndCircuit",
+    "layer": "tool",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/agent/engine/reliability_test.go#TestModelBudgetAndCircuit"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestFallbackKeepsToolResultWithoutReexecutingTool",
+    "package": "cybertown/internal/agent/engine",
+    "test": "TestFallbackKeepsToolResultWithoutReexecutingTool",
+    "layer": "tool",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/agent/engine/reliability_test.go#TestFallbackKeepsToolResultWithoutReexecutingTool"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestSDKRetriesDisabledAndSSEOverloadClassified",
+    "package": "cybertown/internal/agent/engine",
+    "test": "TestSDKRetriesDisabledAndSSEOverloadClassified",
+    "layer": "tool",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/agent/engine/reliability_test.go#TestSDKRetriesDisabledAndSSEOverloadClassified"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestAuthenticationFailureDoesNotEventuallyTriggerFallback",
+    "package": "cybertown/internal/agent/engine",
+    "test": "TestAuthenticationFailureDoesNotEventuallyTriggerFallback",
+    "layer": "tool",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/agent/engine/reliability_test.go#TestAuthenticationFailureDoesNotEventuallyTriggerFallback"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestGameModelTierDefaultsAndOverrides",
+    "package": "cybertown/internal/agent/config",
+    "test": "TestGameModelTierDefaultsAndOverrides",
+    "layer": "end_to_end",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/agent/config/game_models_test.go#TestGameModelTierDefaultsAndOverrides"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestLongTermMemoryReachesChatAndAutonomousDiscussion",
+    "package": "cybertown/internal/npc",
+    "test": "TestLongTermMemoryReachesChatAndAutonomousDiscussion",
+    "layer": "end_to_end",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/npc/memory_test.go#TestLongTermMemoryReachesChatAndAutonomousDiscussion"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestFailedChatReservationSurvivesRestart",
+    "package": "cybertown/internal/npc",
+    "test": "TestFailedChatReservationSurvivesRestart",
+    "layer": "end_to_end",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/npc/request_reservation_test.go#TestFailedChatReservationSurvivesRestart"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestPlayerJournalDoesNotAcceptNPCOrPlayerScope",
+    "package": "cybertown/internal/handler",
+    "test": "TestPlayerJournalDoesNotAcceptNPCOrPlayerScope",
+    "layer": "end_to_end",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/handler/memory_test.go#TestPlayerJournalDoesNotAcceptNPCOrPlayerScope"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestFailureResponseIsSafeAndRequiresStateRefreshAfterTools",
+    "package": "cybertown/internal/handler",
+    "test": "TestFailureResponseIsSafeAndRequiresStateRefreshAfterTools",
+    "layer": "end_to_end",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/handler/npc_failure_test.go#TestFailureResponseIsSafeAndRequiresStateRefreshAfterTools"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestRepairNeedUpgradeAndRestartPreserveSave",
+    "package": "cybertown/internal/game/repair",
+    "test": "TestRepairNeedUpgradeAndRestartPreserveSave",
+    "layer": "end_to_end",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/repair/need_test.go#TestRepairNeedUpgradeAndRestartPreserveSave"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestRepairMethodRejectsInventedTerms",
+    "package": "cybertown/internal/game/repair",
+    "test": "TestRepairMethodRejectsInventedTerms",
+    "layer": "end_to_end",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/repair/need_test.go#TestRepairMethodRejectsInventedTerms"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestProposalCreationDoesNotLeakPayerBudget",
+    "package": "cybertown/internal/game/repair",
+    "test": "TestProposalCreationDoesNotLeakPayerBudget",
+    "layer": "end_to_end",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/repair/proposal_rules_test.go#TestProposalCreationDoesNotLeakPayerBudget"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestBoundProposalExecutesUsingMethod",
+    "package": "cybertown/internal/game/repair",
+    "test": "TestBoundProposalExecutesUsingMethod",
+    "layer": "end_to_end",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/repair/proposal_rules_test.go#TestBoundProposalExecutesUsingMethod"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestDisclosureAuthority",
+    "package": "cybertown/internal/game/negotiation",
+    "test": "TestDisclosureAuthority",
+    "layer": "trajectory",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/negotiation/discussion_context_test.go#TestDisclosureAuthority"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestDiscussionPrivateContextAndRequestPersistence",
+    "package": "cybertown/internal/game/negotiation",
+    "test": "TestDiscussionPrivateContextAndRequestPersistence",
+    "layer": "trajectory",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/negotiation/discussion_context_test.go#TestDiscussionPrivateContextAndRequestPersistence"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestCounterofferMustUseLegalRepairMethod",
+    "package": "cybertown/internal/game/negotiation",
+    "test": "TestCounterofferMustUseLegalRepairMethod",
+    "layer": "trajectory",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/negotiation/discussion_model_test.go#TestCounterofferMustUseLegalRepairMethod"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestDiscussionDirectAcceptanceSkipsDirector",
+    "package": "cybertown/internal/game/negotiation",
+    "test": "TestDiscussionDirectAcceptanceSkipsDirector",
+    "layer": "trajectory",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/negotiation/discussion_progress_test.go#TestDiscussionDirectAcceptanceSkipsDirector"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestDiscussionClarificationCounterofferAgreement",
+    "package": "cybertown/internal/game/negotiation",
+    "test": "TestDiscussionClarificationCounterofferAgreement",
+    "layer": "trajectory",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/negotiation/discussion_progress_test.go#TestDiscussionClarificationCounterofferAgreement"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestDirectorRejectsMissingOrPrivateEvidenceAndWrongReplies",
+    "package": "cybertown/internal/game/negotiation",
+    "test": "TestDirectorRejectsMissingOrPrivateEvidenceAndWrongReplies",
+    "layer": "trajectory",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/negotiation/discussion_progress_test.go#TestDirectorRejectsMissingOrPrivateEvidenceAndWrongReplies"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestDiscussionStopsWithoutNewRelevantConditions",
+    "package": "cybertown/internal/game/negotiation",
+    "test": "TestDiscussionStopsWithoutNewRelevantConditions",
+    "layer": "trajectory",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/negotiation/discussion_progress_test.go#TestDiscussionStopsWithoutNewRelevantConditions"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestInformationVersionIgnoresParaphraseAndRepeatedClaims",
+    "package": "cybertown/internal/game/negotiation",
+    "test": "TestInformationVersionIgnoresParaphraseAndRepeatedClaims",
+    "layer": "trajectory",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/negotiation/discussion_progress_test.go#TestInformationVersionIgnoresParaphraseAndRepeatedClaims"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestDiscussionRejectsChangedNeedDuringModelCall",
+    "package": "cybertown/internal/game/negotiation",
+    "test": "TestDiscussionRejectsChangedNeedDuringModelCall",
+    "layer": "trajectory",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/negotiation/discussion_progress_test.go#TestDiscussionRejectsChangedNeedDuringModelCall"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestDirectorPlanDedupUsesInformationAndPurpose",
+    "package": "cybertown/internal/game/negotiation",
+    "test": "TestDirectorPlanDedupUsesInformationAndPurpose",
+    "layer": "trajectory",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/negotiation/discussion_progress_test.go#TestDirectorPlanDedupUsesInformationAndPurpose"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestDirectorCanEndAfterTightDeadlineInsteadOfForcingCounteroffer",
+    "package": "cybertown/internal/game/negotiation",
+    "test": "TestDirectorCanEndAfterTightDeadlineInsteadOfForcingCounteroffer",
+    "layer": "trajectory",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/negotiation/discussion_progress_test.go#TestDirectorCanEndAfterTightDeadlineInsteadOfForcingCounteroffer"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestDiscussionBudgetStopsBeforeAnotherModelCall",
+    "package": "cybertown/internal/game/negotiation",
+    "test": "TestDiscussionBudgetStopsBeforeAnotherModelCall",
+    "layer": "trajectory",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/negotiation/discussion_progress_test.go#TestDiscussionBudgetStopsBeforeAnotherModelCall"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestModelFailureEndsMeetingWithoutInventingAgreement",
+    "package": "cybertown/internal/game/negotiation",
+    "test": "TestModelFailureEndsMeetingWithoutInventingAgreement",
+    "layer": "end_to_end",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/negotiation/model_failure_test.go#TestModelFailureEndsMeetingWithoutInventingAgreement"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestPresentationAcceptanceSnapshots",
+    "package": "cybertown/internal/game/negotiation",
+    "test": "TestPresentationAcceptanceSnapshots",
+    "layer": "end_to_end",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/negotiation/presentation_acceptance_test.go#TestPresentationAcceptanceSnapshots"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestRepairExecutionAtomicAndConcurrentIdempotence",
+    "package": "cybertown/internal/game/negotiation",
+    "test": "TestRepairExecutionAtomicAndConcurrentIdempotence",
+    "layer": "end_to_end",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/negotiation/repair_execution_test.go#TestRepairExecutionAtomicAndConcurrentIdempotence"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestRepairExecutionBlockedIsTerminalAndRollsBack",
+    "package": "cybertown/internal/game/negotiation",
+    "test": "TestRepairExecutionBlockedIsTerminalAndRollsBack",
+    "layer": "end_to_end",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/negotiation/repair_execution_test.go#TestRepairExecutionBlockedIsTerminalAndRollsBack"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestRepairExecutionRecoveryAndAlreadyExecutedQuote",
+    "package": "cybertown/internal/game/negotiation",
+    "test": "TestRepairExecutionRecoveryAndAlreadyExecutedQuote",
+    "layer": "end_to_end",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/negotiation/repair_execution_test.go#TestRepairExecutionRecoveryAndAlreadyExecutedQuote"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestRecoveryDoesNotAuthorizeHistoricalAgreement",
+    "package": "cybertown/internal/game/negotiation",
+    "test": "TestRecoveryDoesNotAuthorizeHistoricalAgreement",
+    "layer": "end_to_end",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/negotiation/repair_execution_test.go#TestRecoveryDoesNotAuthorizeHistoricalAgreement"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestRecoveryOfCancelledJobDoesNotReportRepairing",
+    "package": "cybertown/internal/game/negotiation",
+    "test": "TestRecoveryOfCancelledJobDoesNotReportRepairing",
+    "layer": "end_to_end",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/negotiation/repair_execution_test.go#TestRecoveryOfCancelledJobDoesNotReportRepairing"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestProjectionPermissionsAndRestart",
+    "package": "cybertown/internal/game/memory",
+    "test": "TestProjectionPermissionsAndRestart",
+    "layer": "end_to_end",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/memory/memory_test.go#TestProjectionPermissionsAndRestart"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestVectorRecallRevalidatesOwnershipAndFallback",
+    "package": "cybertown/internal/game/memory",
+    "test": "TestVectorRecallRevalidatesOwnershipAndFallback",
+    "layer": "end_to_end",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/memory/memory_test.go#TestVectorRecallRevalidatesOwnershipAndFallback"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestIndexRetriesAreDurableAndIdempotent",
+    "package": "cybertown/internal/game/memory",
+    "test": "TestIndexRetriesAreDurableAndIdempotent",
+    "layer": "end_to_end",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/memory/memory_test.go#TestIndexRetriesAreDurableAndIdempotent"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestQdrantFilterContainsAllScopeBoundaries",
+    "package": "cybertown/internal/game/memory",
+    "test": "TestQdrantFilterContainsAllScopeBoundaries",
+    "layer": "end_to_end",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/memory/memory_test.go#TestQdrantFilterContainsAllScopeBoundaries"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestOpenDatabaseAddsRepairProposalBindingsOnce",
+    "package": "cybertown/internal/game/storage",
+    "test": "TestOpenDatabaseAddsRepairProposalBindingsOnce",
+    "layer": "end_to_end",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/storage/sqlite_migration_test.go#TestOpenDatabaseAddsRepairProposalBindingsOnce"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestRepairPresentationSnapshots",
+    "package": "cybertown/internal/game",
+    "test": "TestRepairPresentationSnapshots",
+    "layer": "end_to_end",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/repair_acceptance_snapshot_test.go#TestRepairPresentationSnapshots"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestAgreementExecutionCompletesByGameClockAndSurvivesRestart",
+    "package": "cybertown/internal/game",
+    "test": "TestAgreementExecutionCompletesByGameClockAndSurvivesRestart",
+    "layer": "end_to_end",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/repair_execution_flow_test.go#TestAgreementExecutionCompletesByGameClockAndSurvivesRestart"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestRepairSettlementRollsBackClockAndActivityOnFailure",
+    "package": "cybertown/internal/game",
+    "test": "TestRepairSettlementRollsBackClockAndActivityOnFailure",
+    "layer": "end_to_end",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/repair_execution_flow_test.go#TestRepairSettlementRollsBackClockAndActivityOnFailure"
+    },
+    "target_state": "existing deterministic assertions in referenced test",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized state change"
+    ],
+    "checkpoints": [
+      "referenced test assertions"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  }
+]
