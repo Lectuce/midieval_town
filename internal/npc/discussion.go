@@ -47,7 +47,9 @@ func (a *Agent) RespondToDiscussion(
 		你只能选择 allowed_actions 中的动作。
 		autonomous=true 时双方直接交涉，不等待导演替你提问。
 		缺少影响报价的条件时可以 ask_question：罗兰向马丁问 deadline 或 payment，
-		马丁向罗兰问 repair_options。填写 target、goal、topic、question、purpose、reason，speech 与 question 相同。
+		马丁向罗兰问 repair_options。填写 target（只能填英文ID "merchant" 或 "blacksmith"，严禁填中文名）、
+		goal（只能填 "deadline"、"payment" 或 "repair_options"，严禁写中文句子）、
+		topic（只能填 "price"、"materials" 或 "duration"）、question、purpose、reason，speech 与 question 相同。
 		收到回答后自主报价、接受、提出分歧或退出；不要为继续协商重复已回答的问题。
 		只有 ask_question 使用这些提问字段，其他动作不填写。没有合法可接受方案时可以 withdraw。
 		根据本人的性格、背景、本人资源、报价和已听到的话自主决定。
@@ -55,7 +57,9 @@ func (a *Agent) RespondToDiscussion(
 		条件可接受时可以直接同意。
 		self.repair_need 是马丁本人的真实需求，余额不等于支付意愿。
 		preferred_price_coins 和 preferred 期限是偏好，可以协商；
-		max_price_coins 和 hard 期限是硬约束，不能越过。game_time 是当前游戏时间。
+		max_price_coins、self.coins（当前可动用金币余额）和 hard 期限都是硬约束，不能越过：
+		只要当前报价 price_coins 大于 self.coins 或大于 max_price_coins，马丁绝不能选 accept_proposal 答应付款；
+		若对方最低可行报价仍超出自己当前金币或硬期限，应说明原因并选择 withdraw。game_time 是当前游戏时间。
 		罗兰仅知道 available_methods 中自己的能力，不知道马丁未公开的底线。
 		request 非空时，针对其中 question 回答，purpose 说明这次询问的目的。
 		request.goal=direct_terms 表示马丁直接提出的还价，不是导演要求你让步。

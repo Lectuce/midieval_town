@@ -47,7 +47,7 @@ func (s *Service) Recall(ctx context.Context, scope Scope, query string, limit i
 	if query != "" && s.Index != nil && s.Embedder != nil {
 		// One shared deadline bounds both external calls. Failure falls back to
 		// SQLite without making an otherwise healthy chat fail.
-		searchCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+		searchCtx, cancel := context.WithTimeout(ctx, 3000*time.Millisecond)
 		vec, err := s.Embedder.EmbedQuery(query, searchCtx)
 		var ids []int64
 		if err == nil {

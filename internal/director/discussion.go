@@ -98,7 +98,7 @@ func (s *Service) PlanDiscussion(
 		"reason":"本次安排的简短理由",
 		"target":"merchant或blacksmith",
 		"source_event_id":"原样复制输入的source_event_id",
-		"evidence_event_ids":["本次依据的公开事件ID"],
+		"evidence_event_ids":["必须包含source_event_id及本次依据的公开事件ID"],
 		"goal":"deadline或payment或repair_options或revised_terms",
 		"question":"向目标角色提出的具体问题或反报价请求",
 		"purpose":"这个问题要消除的信息缺口"
