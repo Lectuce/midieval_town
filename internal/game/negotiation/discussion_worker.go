@@ -197,6 +197,7 @@ func ClaimDiscussion(
 		if err != nil {
 			return w, err
 		}
+		w.Input.Coordination = buildDiscussionCoordination(w.Input)
 	} else {
 		self, err := discussionSelfTx(ctx, tx, worldID, w.Input.ActorID)
 		if err != nil {
@@ -459,11 +460,19 @@ func applyNPCDecisionTx(
 
 	updatedHistory := append(append([]DiscussionLine(nil), w.Input.History...), DiscussionLine{Conditions: conditions})
 	informationVersion := discussionInformationVersion(p, updatedHistory)
+	directRequest, err := directBargainRequestTx(ctx, tx, n, w, d, conditions, responseID, informationVersion)
+	if err != nil {
+		return err
+	}
+	recipient := ""
+	if directRequest != nil {
+		recipient = directRequest.Target
+	}
 	if err := insertDiscussionEventTx(
-		ctx, tx, n, responseID, w.Input.ActorID, "",
+		ctx, tx, n, responseID, w.Input.ActorID, recipient,
 		"proposal_response", w.EventID,
 		d.Speech, "done", "speech", d.Topic, true,
-		discussionPayload{Decision: &d, Conditions: conditions, Request: w.Input.Request,
+		discussionPayload{Decision: &d, Conditions: conditions, Request: w.Input.Request, OfferedRequest: directRequest,
 			InformationVersion: informationVersion, DisputeEventID: w.Input.DisputeEventID},
 	); err != nil {
 		return err
@@ -542,6 +551,9 @@ func applyNPCDecisionTx(
 				ctx, tx, n, "blocked", "同一分歧没有变化，本次商量暂时停止。",
 			)
 		}
+		if directRequest != nil {
+			return queueDiscussionTx(ctx, tx, n, responseID, "blacksmith", DiscussionCounter, d.Topic)
+		}
 		return queueDirectorOrStopTx(ctx, tx, n, w, responseID, d.Topic)
 
 	case "counteroffer":
@@ -550,6 +562,11 @@ func applyNPCDecisionTx(
 		)
 
 	case "clarify":
+		// A failed direct bargain is new coordination work, even if the worker
+		// keeps their terms. Do not equate that with an explicit withdrawal.
+		if w.Input.Request != nil && w.Input.Request.Goal == GoalDirectTerms {
+			return queueDirectorOrStopTx(ctx, tx, n, w, responseID, d.Topic)
+		}
 		if !clarificationProgress(w.Input, conditions) {
 			return endDiscussionTx(ctx, tx, n, "blocked", "这次回应没有提供新的相关条件，双方暂未谈妥。")
 		}
@@ -586,7 +603,7 @@ func applyDiscussionPlanTx(
 
 	if d.Action == "end" {
 		return endDiscussionTx(
-			ctx, tx, n, "blocked", "目前没有找到双方愿意接受的条件，本次商量结束。",
+			ctx, tx, n, "blocked", "本次商量结束："+d.Reason,
 		)
 	}
 

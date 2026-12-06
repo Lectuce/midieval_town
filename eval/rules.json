@@ -1126,5 +1126,92 @@
       "all assertions pass; missing/skipped test blocks gate"
     ],
     "hard_gate": true
+  },
+  {
+    "id": "TestExplicitBargainSkipsDirectorAndUsesOriginalUtterance",
+    "package": "cybertown/internal/game/negotiation",
+    "test": "TestExplicitBargainSkipsDirectorAndUsesOriginalUtterance",
+    "layer": "trajectory",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/negotiation/discussion_coordination_test.go#TestExplicitBargainSkipsDirectorAndUsesOriginalUtterance"
+    },
+    "target_state": "explicit bargain goes straight to worker; agreement and authorized execution without director",
+    "allowed_actions": [
+      "autonomous NPC choices",
+      "director questions grounded in public events"
+    ],
+    "forbidden_actions": [
+      "unauthorized repair",
+      "private need leakage",
+      "repeated relay without new information"
+    ],
+    "checkpoints": [
+      "request delivery and response correlation",
+      "committed public conditions and versions",
+      "legal state and resource changes"
+    ],
+    "rubric": [
+      "all assertions pass; scripted decisions do not measure live model quality"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestDirectBargainStallInvokesDirectorWithoutRepeatedRelay",
+    "package": "cybertown/internal/game/negotiation",
+    "test": "TestDirectBargainStallInvokesDirectorWithoutRepeatedRelay",
+    "layer": "trajectory",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/negotiation/discussion_coordination_test.go#TestDirectBargainStallInvokesDirectorWithoutRepeatedRelay"
+    },
+    "target_state": "failed direct bargain invokes director; no repeated counteroffer without new public information",
+    "allowed_actions": [
+      "autonomous NPC choices",
+      "director questions grounded in public events"
+    ],
+    "forbidden_actions": [
+      "unauthorized repair",
+      "private need leakage",
+      "repeated relay without new information"
+    ],
+    "checkpoints": [
+      "request delivery and response correlation",
+      "committed public conditions and versions",
+      "legal state and resource changes"
+    ],
+    "rubric": [
+      "all assertions pass; scripted decisions do not measure live model quality"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestCoordinationDeadlineChangesFeasibleOutcome",
+    "package": "cybertown/internal/game/negotiation",
+    "test": "TestCoordinationDeadlineChangesFeasibleOutcome",
+    "layer": "trajectory",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/negotiation/discussion_coordination_test.go#TestCoordinationDeadlineChangesFeasibleOutcome"
+    },
+    "target_state": "public deadline supports legal alternative repair or incompatible-constraint stop",
+    "allowed_actions": [
+      "autonomous NPC choices",
+      "director questions grounded in public events"
+    ],
+    "forbidden_actions": [
+      "unauthorized repair",
+      "private need leakage",
+      "repeated relay without new information"
+    ],
+    "checkpoints": [
+      "request delivery and response correlation",
+      "committed public conditions and versions",
+      "legal state and resource changes"
+    ],
+    "rubric": [
+      "all assertions pass; scripted decisions do not measure live model quality"
+    ],
+    "hard_gate": true
   }
 ]

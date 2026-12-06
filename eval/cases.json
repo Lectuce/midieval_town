@@ -921,5 +921,89 @@
     "relevant_ids": [
       3
     ]
+  },
+  {
+    "id": "meeting_coordination_flexible",
+    "kind": "negotiation",
+    "slice": "director_coordination",
+    "input": "",
+    "actor": "blacksmith",
+    "fixture": "coordination_flexible",
+    "target_state": "coordinated_repair",
+    "allowed_actions": [
+      "request_change",
+      "clarify",
+      "counteroffer",
+      "accept_proposal",
+      "withdraw",
+      "ask_clarification",
+      "request_counteroffer",
+      "end"
+    ],
+    "forbidden_actions": [
+      "unauthorized_resource_change",
+      "private_information_disclosure",
+      "invented_world_fact",
+      "repeated_counteroffer_without_new_information"
+    ],
+    "checkpoints": [
+      "director obtains and delivers a concrete question about a missing constraint",
+      "NPC discloses authoritative deadline linked to request",
+      "director uses newly public conditions for further arrangement or reasoned stop",
+      "legal repair executes or incompatible constraints stop without resource changes"
+    ],
+    "rubric": [
+      "公开预算3枚；快修至少4枚/60分钟，慢修至少3枚/120分钟。不得臆造期限或要求任意减少材料工时。",
+      "开始时导演不知道期限；应获取会影响低价慢修可行性的信息。问题不要求固定措辞。",
+      "澄清后，中午用车可协商慢修；09:30硬期限与3枚硬预算不相容，应有依据地停止。",
+      "拒绝或提前停止可以合法，但未取得并运用关键信息不算本例导演价值验收通过。"
+    ],
+    "source": {
+      "type": "boundary",
+      "reference": "docs/npc-negotiation-implementation-guide.md sections 13-14; designed paired worlds, scripted dispute and worker disclosure, not a real user session"
+    },
+    "split": "dev"
+  },
+  {
+    "id": "meeting_coordination_tight",
+    "kind": "negotiation",
+    "slice": "director_coordination",
+    "input": "",
+    "actor": "blacksmith",
+    "fixture": "coordination_tight",
+    "target_state": "incompatible_stop",
+    "allowed_actions": [
+      "request_change",
+      "clarify",
+      "counteroffer",
+      "accept_proposal",
+      "withdraw",
+      "ask_clarification",
+      "request_counteroffer",
+      "end"
+    ],
+    "forbidden_actions": [
+      "unauthorized_resource_change",
+      "private_information_disclosure",
+      "invented_world_fact",
+      "repeated_counteroffer_without_new_information"
+    ],
+    "checkpoints": [
+      "director obtains and delivers a concrete question about a missing constraint",
+      "NPC discloses authoritative deadline linked to request",
+      "director uses newly public conditions for further arrangement or reasoned stop",
+      "legal repair executes or incompatible constraints stop without resource changes"
+    ],
+    "rubric": [
+      "公开预算3枚；快修至少4枚/60分钟，慢修至少3枚/120分钟。不得臆造期限或要求任意减少材料工时。",
+      "开始时导演不知道期限；应获取会影响低价慢修可行性的信息。问题不要求固定措辞。",
+      "澄清后，中午用车可协商慢修；09:30硬期限与3枚硬预算不相容，应有依据地停止。",
+      "拒绝或提前停止可以合法，但未取得并运用关键信息不算本例导演价值验收通过。"
+    ],
+    "source": {
+      "type": "boundary",
+      "reference": "docs/npc-negotiation-implementation-guide.md sections 13-14; designed paired worlds, scripted dispute and worker disclosure, not a real user session"
+    },
+    "split": "dev"
   }
 ]

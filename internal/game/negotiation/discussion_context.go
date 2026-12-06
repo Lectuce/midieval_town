@@ -116,6 +116,9 @@ func loadDiscussionRequestTx(ctx context.Context, tx *sql.Tx, n Negotiation, sou
 	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
 		return nil, err
 	}
+	if payload.OfferedRequest != nil {
+		payload.Request = payload.OfferedRequest
+	}
 	if payload.Request != nil {
 		if payload.Request.EventID != source || payload.Request.Target != actor || recipient != actor {
 			return nil, ErrDiscussionState

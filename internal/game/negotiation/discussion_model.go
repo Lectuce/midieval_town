@@ -84,15 +84,16 @@ type DiscussionLine struct {
 }
 
 type DiscussionInput struct {
-	SourceEventID      string              `json:"source_event_id"`
-	DisputeEventID     string              `json:"dispute_event_id"`
-	InformationVersion string              `json:"information_version"`
-	PreviousRequests   []DiscussionRequest `json:"previous_requests,omitempty"`
-	Request            *DiscussionRequest  `json:"request,omitempty"`
-	GameTime           string              `json:"game_time"`
-	Kind               string              `json:"kind"`
-	ActorID            string              `json:"actor_id"`
-	Topic              string              `json:"topic"`
+	SourceEventID      string                  `json:"source_event_id"`
+	DisputeEventID     string                  `json:"dispute_event_id"`
+	InformationVersion string                  `json:"information_version"`
+	PreviousRequests   []DiscussionRequest     `json:"previous_requests,omitempty"`
+	Coordination       *DiscussionCoordination `json:"coordination,omitempty"`
+	Request            *DiscussionRequest      `json:"request,omitempty"`
+	GameTime           string                  `json:"game_time"`
+	Kind               string                  `json:"kind"`
+	ActorID            string                  `json:"actor_id"`
+	Topic              string                  `json:"topic"`
 
 	Proposal         repair.RepairProposal `json:"proposal"`
 	Self             *DiscussionSelf       `json:"self,omitempty"`
@@ -118,6 +119,7 @@ type discussionPayload struct {
 	InformationVersion string               `json:"information_version,omitempty"`
 	DisputeEventID     string               `json:"dispute_event_id,omitempty"`
 	Request            *DiscussionRequest   `json:"request,omitempty"`
+	OfferedRequest     *DiscussionRequest   `json:"offered_request,omitempty"`
 	Conditions         []DisclosedCondition `json:"conditions,omitempty"`
 	Decision           *DiscussionDecision  `json:"decision,omitempty"`
 }
@@ -240,6 +242,9 @@ func ValidateDiscussionDecision(
 		}
 		if !discussionGoalOK(d) {
 			return invalidDiscussion("invalid_director_goal")
+		}
+		if err := validateCoordinationProgress(input, d); err != nil {
+			return err
 		}
 		return nil
 	}

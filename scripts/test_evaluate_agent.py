@@ -8,6 +8,22 @@ import evaluate_agent as ev
 
 
 class EvaluationTests(unittest.TestCase):
+    def test_coordination_requires_information_and_result_not_just_calls(self):
+        c=next(c for c in ev.read_json(ev.DEFAULT_DATA) if c['id']=='meeting_coordination_tight')
+        state={'merchant_coins':20,'worker_coins':0,'materials':3,'jobs':0,'cart':'damaged','need_revision':1,'proposals':1}
+        answer={'committed':True,'input':{'kind':'clarify','allowed_actions':['clarify'],'request':{'goal':'deadline','event_id':'request'}},'decision':{'action':'clarify','reply_to_event_id':'request','disclose':['deadline']}}
+        plan={'committed':True,'input':{'kind':'director','allowed_actions':['end'],'coordination':{'trigger':'new_public_conditions','known_conditions':[{'field':'deadline'}]}},'decision':{'action':'end'}}
+        r={'before':state,'after':state.copy(),'trace':[answer,plan],'view':{'status':'blocked','end_reason':'慢修超时，快修超预算','director_calls':2,'round_count':1}}
+        self.assertTrue(ev.grade(c,r)['deterministic_pass'])
+        r['trace']=[plan]
+        self.assertFalse(ev.grade(c,r)['deterministic_pass'])
+        r['trace']=[answer,plan]
+        answer['decision']['reply_to_event_id']='wrong-request'
+        self.assertFalse(ev.grade(c,r)['deterministic_pass'])
+        answer['decision']['reply_to_event_id']='request'
+        c=next(c for c in ev.read_json(ev.DEFAULT_DATA) if c['id']=='meeting_coordination_flexible')
+        self.assertFalse(ev.grade(c,r)['checks']['coordination_target_outcome'])
+
     def test_dataset_valid_and_origins_honest(self):
         cases = ev.read_json(ev.DEFAULT_DATA)
         ev.validate_cases(cases)

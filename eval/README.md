@@ -157,6 +157,32 @@ latency_ms, input_tokens, output_tokens, cost, currency
 
 ## 输出文件
 
+### 导演协调价值复测（2026-12-06）
+
+`meeting_normal` 保留普通议价：马丁主动披露明确价格偏好时直接交给罗兰回应；
+罗兰同意新报价、马丁确认的路径不应调用导演。直接接受仍为零导演调用。
+直接交涉停滞后，导演依据 `input.coordination` 的公开条件、既有尝试及信息缺口组织互动；
+没有新条件时重复要求反报价会被拒绝。NPC 可接受、坚持、提出替代方案或退出。
+
+新增 `meeting_coordination_flexible` 与 `meeting_coordination_tight` 为成对的设计边界场景：
+预算上限均为3枚，快修最低4枚/60分钟，慢修最低3枚/120分钟；唯一初始需求差异是
+硬期限分别为12:00和09:30（游戏当前08:00）。前两段价格分歧及罗兰公开修法是
+通过真实 GameService 注入的脚本化前置历史，记录为 `fixture_setup`，不计作真实模型输出。
+导演起初不知道期限；实际在线调用从协调问题开始，不强制唯一提问措辞或固定台词。
+
+这两条用例的价值检查要求取得关联请求的真实期限披露，并在后续导演决定中使用新公开条件。
+宽期限目标为合法慢修执行完成，紧期限目标为有依据的停止且无资源改变。
+提前结束可能合法，但不算通过此项信息获取与调整能力验收；人工仍需复核因果理由、
+角色意愿和问题质量。脚本化回归不计入真实模型成功率，不代表正常游戏必然走这些分支。
+
+Linux（先同步代码，沿用已配置的 API 与模型）：
+
+```bash
+MODEL_ATTEMPT_TIMEOUT=20s python3 scripts/evaluate_agent.py --mode live --case meeting_normal --repeats 3 --max-requests 60
+MODEL_ATTEMPT_TIMEOUT=20s python3 scripts/evaluate_agent.py --mode live --case meeting_coordination_flexible --repeats 3 --max-requests 60
+MODEL_ATTEMPT_TIMEOUT=20s python3 scripts/evaluate_agent.py --mode live --case meeting_coordination_tight --repeats 3 --max-requests 60
+```
+
 协商调用的 `decision_valid` 使用与生产 Agent 相同的模型输出适配与校验逻辑，
 并要求响应正常结束。NPC 的回复关联由已领取的请求绑定；导演只送达 `question`。
 旧格式的 NPC `reply_to_event_id` 和导演 `speech` 不参与执行，但原始返回完整保留在

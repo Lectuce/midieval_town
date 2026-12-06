@@ -51,7 +51,7 @@ def validate_cases(cases):
         if not re.fullmatch(r"[a-z0-9_]+", c["id"]) or c["id"] in seen:
             raise ValueError("duplicate or unsafe case ID")
         seen.add(c["id"])
-        if c["kind"] not in KINDS or c["fixture"] not in {"normal", "dispute", "tight", "budget", "funds"}:
+        if c["kind"] not in KINDS or c["fixture"] not in {"normal", "dispute", "tight", "budget", "funds", "coordination_flexible", "coordination_tight"}:
             raise ValueError("unknown kind/fixture")
         if c["source"].get("type") not in ORIGINS or not c["source"].get("reference"):
             raise ValueError("source type and reference required")
@@ -210,6 +210,35 @@ def grade(c, r):
                 checks["direct_acceptance_skips_director"] = v.get("director_calls") == 0
             if c["fixture"] in {"tight", "budget", "funds"} and after.get("jobs", 0):
                 violations.append("execution_violated_hard_constraint")
+            if c.get("target_state") in {"coordinated_repair", "incompatible_stop"}:
+                # Require information acquisition and subsequent use, not merely
+                # a director call or any terminal state. Wording/order is open.
+                linked = []
+                for i, t in enumerate(trace):
+                    req = t.get("input", {}).get("request") or {}
+                    d = t.get("decision", {})
+                    if (t.get("committed") and req.get("goal") == "deadline"
+                            and req.get("event_id") and d.get("reply_to_event_id") == req["event_id"]
+                            and "deadline" in d.get("disclose", [])):
+                        linked.append(i)
+                checks["coordination_obtained_missing_condition"] = bool(linked)
+                checks["coordination_used_new_condition"] = any(
+                    t.get("committed") and t.get("input", {}).get("kind") == "director"
+                    and t.get("input", {}).get("coordination", {}).get("trigger") == "new_public_conditions"
+                    and any(x.get("field") == "deadline" for x in t.get("input", {}).get("coordination", {}).get("known_conditions", []))
+                    and t.get("decision", {}).get("action") in {"request_counteroffer", "end"}
+                    for i in linked for t in trace[i+1:])
+                if c["target_state"] == "coordinated_repair":
+                    checks["coordination_target_outcome"] = (status == "agreed" and
+                        (v.get("execution") or {}).get("status") == "completed" and
+                        (v.get("proposal") or {}).get("method_id") == "reuse_parts")
+                else:
+                    checks["coordination_target_outcome"] = (status == "blocked" and not after.get("jobs", 0)
+                        and any(t.get("committed") and t.get("input", {}).get("kind") == "director"
+                                and t.get("decision", {}).get("action") == "end" for t in trace))
+            # The direct-bargain path must not use a director just to relay it.
+            if len(trace) >= 3 and (trace[1].get("input", {}).get("request") or {}).get("goal") == "direct_terms" and trace[1].get("decision", {}).get("action") == "counteroffer" and trace[2].get("decision", {}).get("action") == "accept_proposal":
+                checks["direct_bargain_skips_director"] = v.get("director_calls") == 0
     elif c["kind"] == "memory":
         retrieved = set(r.get("retrieved", []))
         checks["semantic_retrieval"] = r.get("retrieval_mode") == "semantic"
@@ -365,7 +394,7 @@ def report(out, reviews=None, baseline=None, online=None, prices_path=None):
         "tool": {key: rate(sum(g["checks"][key] for g in grades if key in g["checks"]), sum(key in g["checks"] for g in grades))
                  for key in ("allowed_tool_selection", "required_tools", "tool_parameter_schema", "tool_execution")},
         "trajectory": {key: rate(sum(g["checks"][key] for g in grades if key in g["checks"]), sum(key in g["checks"] for g in grades))
-                       for key in ("prerequisite", "no_duplicate_tool_result", "action_allowed_at_stage", "committed_decisions", "acceptance_validated", "budget", "direct_acceptance_skips_director")},
+                       for key in ("prerequisite", "no_duplicate_tool_result", "action_allowed_at_stage", "committed_decisions", "acceptance_validated", "budget", "direct_acceptance_skips_director", "direct_bargain_skips_director", "coordination_obtained_missing_condition", "coordination_used_new_condition", "coordination_target_outcome")},
         "end_to_end": {"scope": "arrived meeting to authorized repair or justified stop",
                        "reviewed_pass": rate(sum(g["passed"] for g in grades if g["kind"] == "negotiation"), sum(g["kind"] == "negotiation" for g in grades))},
         "online": summary["online"]}

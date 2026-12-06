@@ -17,6 +17,7 @@ const (
 	GoalPayment       = "payment"
 	GoalRepairOptions = "repair_options"
 	GoalRevisedTerms  = "revised_terms"
+	GoalDirectTerms   = "direct_terms"
 )
 
 func discussionGoalOK(d DiscussionDecision) bool {
@@ -101,7 +102,7 @@ func previousDiscussionRequestsTx(ctx context.Context, tx *sql.Tx, n Negotiation
 	rows, err := tx.QueryContext(ctx, `SELECT d.payload_json FROM negotiation_events e
 		JOIN negotiation_discussion_data d ON d.world_id=e.world_id AND d.event_id=e.id
 		WHERE e.world_id=? AND e.negotiation_id=? AND e.status='done'
-		AND d.public=1 AND d.kind='arrangement' ORDER BY e.seq`, n.WorldID, n.ID)
+		AND d.public=1 AND d.kind IN ('arrangement', 'speech') ORDER BY e.seq`, n.WorldID, n.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -116,7 +117,9 @@ func previousDiscussionRequestsTx(ctx context.Context, tx *sql.Tx, n Negotiation
 		if err := json.Unmarshal([]byte(raw), &payload); err != nil {
 			return nil, err
 		}
-		if payload.Request != nil {
+		if payload.OfferedRequest != nil {
+			requests = append(requests, *payload.OfferedRequest)
+		} else if payload.Request != nil && payload.Decision == nil {
 			requests = append(requests, *payload.Request)
 		}
 	}

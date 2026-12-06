@@ -186,6 +186,12 @@ func fixture(path string, c Case) (*sql.DB, error) {
 		_, err = db.Exec("UPDATE repair_needs SET preferred_price_coins=2,max_price_coins=2")
 	case "funds":
 		_, err = db.Exec("UPDATE npc_inventory SET quantity=1 WHERE npc_id='merchant' AND item_id='coin'")
+	case "coordination_flexible", "coordination_tight":
+		deadline := "1348-05-01T12:00:00Z"
+		if c.Fixture == "coordination_tight" {
+			deadline = "1348-05-01T09:30:00Z"
+		}
+		_, err = db.Exec("UPDATE repair_needs SET preferred_price_coins=3,max_price_coins=3,deadline_kind='hard',needed_by=?", deadline)
 	default:
 		return fail(fmt.Errorf("unknown fixture %s", c.Fixture))
 	}
@@ -201,6 +207,26 @@ func fixture(path string, c Case) (*sql.DB, error) {
 	} else {
 		if err = neg.EnsureDiscussionStarted(ctx, db, "w", "n"); err != nil {
 			return fail(err)
+		}
+		if c.Fixture == "coordination_flexible" || c.Fixture == "coordination_tight" {
+			// Designed boundary fixture, not model-generated history. Both worlds
+			// have identical public facts until the payer discloses the deadline.
+			w, e := neg.ClaimDiscussion(ctx, db)
+			if e != nil {
+				return fail(e)
+			}
+			e = neg.FinishDiscussion(ctx, db, w, neg.DiscussionDecision{Action: "request_change", Speech: "这次最多只能支付3枚。", Topic: "price", Reason: "本次维修预算上限", Disclose: []string{"preferred_price_coins", "max_price_coins"}})
+			if e != nil {
+				return fail(e)
+			}
+			w, e = neg.ClaimDiscussion(ctx, db)
+			if e != nil {
+				return fail(e)
+			}
+			e = neg.FinishDiscussion(ctx, db, w, neg.DiscussionDecision{Action: "clarify", Speech: "更换部件至少4枚、需要60分钟；修整旧件可3枚，但需要120分钟。用车时间还没说明。", Topic: "duration", Reason: "低价修法需要更多时间", Disclose: []string{"method:replace_parts", "method:reuse_parts"}, ReplyToEventID: w.Input.Request.EventID})
+			if e != nil {
+				return fail(e)
+			}
 		}
 		if c.Kind == "director" {
 			w, e := neg.ClaimDiscussion(ctx, db)
@@ -238,6 +264,9 @@ func snapshot(db *sql.DB) map[string]any {
 }
 func run(ctx context.Context, c Case, r *Recorder, dir string) map[string]any {
 	result := map[string]any{"case_id": c.ID, "kind": c.Kind, "error": nil, "first_text_ms": nil}
+	if c.Fixture == "coordination_flexible" || c.Fixture == "coordination_tight" {
+		result["fixture_setup"] = "scripted price dispute and worker method disclosure; live calls start at director coordination"
+	}
 	db, err := fixture(filepath.Join(dir, "game.db"), c)
 	if err != nil {
 		result["error"] = err.Error()
