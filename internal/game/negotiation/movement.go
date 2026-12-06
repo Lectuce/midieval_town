@@ -16,49 +16,7 @@ func PositionOnRoute(
 	points []model.Position,
 	distance float64,
 ) (model.Position, bool, error) {
-	if len(points) < 2 {
-		return model.Position{}, false, fmt.Errorf("route needs at least two points")
-	}
-	if math.IsNaN(distance) || math.IsInf(distance, 0) {
-		return model.Position{}, false, fmt.Errorf("invalid movement distance")
-	}
-
-	for _, p := range points {
-		if math.IsNaN(p.X) || math.IsNaN(p.Y) ||
-			math.IsInf(p.X, 0) || math.IsInf(p.Y, 0) {
-			return model.Position{}, false, fmt.Errorf("invalid route coordinate")
-		}
-	}
-
-	if distance <= 0 {
-		return points[0], false, nil
-	}
-
-	for i := 1; i < len(points); i++ {
-		start := points[i-1]
-		end := points[i]
-
-		dx := end.X - start.X
-		dy := end.Y - start.Y
-		length := math.Hypot(dx, dy)
-
-		if length == 0 {
-			continue
-		}
-
-		if distance < length {
-			ratio := distance / length
-
-			return model.Position{
-				X: start.X + dx*ratio,
-				Y: start.Y + dy*ratio,
-			}, false, nil
-		}
-
-		distance -= length
-	}
-
-	return points[len(points)-1], true, nil
+	return model.PositionOnRoute(points, distance)
 }
 
 // 在 AdvanceWorldTime 已开启的事务内调用。

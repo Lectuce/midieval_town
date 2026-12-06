@@ -3,7 +3,6 @@ extends RefCounted
 # Only present public snapshots; never infer execution from an agreement.
 static func actor_name(actor: String) -> String:
 	return str({"merchant": "马丁", "blacksmith": "罗兰", "player-1": "你",
-		"game_service": "镇上消息",
 		"porter": "奥托", "innkeeper": "玛莎"}.get(actor, "参与者"))
 
 
@@ -80,10 +79,11 @@ static func session_text(session: Dictionary) -> String:
 			batches = int(offer.get("batches", 0))
 		var delivered := int(followup.get("delivered_kg", 0))
 		return "货车未修成 · 分批运矿\n" + str({
-			"director": "正在小镇寻找可行的分批运矿人手",
-			"carrier": "已向%s提出分批运矿（%d批共%d千克，运费%d枚，%d分钟），等待回应" % [carrier, batches, quantity, total_fee, total_minutes],
+			"director": "正在统筹可用运矿人手",
+			"travelling": "马丁正前往%s处商量运矿" % carrier,
+			"carrier": "马丁已到%s处，正询问分批运矿（%d批共%d千克，运费%d枚，%d分钟）" % [carrier, batches, quantity, total_fee, total_minutes],
 			"payer": "%s愿意接运，正等待马丁确认%d枚运费" % [carrier, total_fee],
-			"running": "%s正在分批运矿（已送达 %d/%d 千克，预计送达：%s）" % [carrier, delivered, quantity, game_time(str(followup.get("arrive_at", "")))],
+			"running": "%s正在往返货车现场与仓库运矿（已入库 %d/%d 千克，预计送达：%s）" % [carrier, delivered, quantity, game_time(str(followup.get("arrive_at", "")))],
 			"completed": "%s已将铁矿全部运入马丁仓库（弃置货车仍待修）" % carrier,
 			"stopped": "本次修车与分批运矿均未成行"
 		}.get(phase, "正在查询"))
@@ -139,6 +139,8 @@ static func followup_transcript(followup: Dictionary) -> String:
 	for message in followup.get("messages", []):
 		if message is Dictionary:
 			var actor := str(message.get("actor", ""))
+			if not actor in ["merchant", "blacksmith", "porter", "innkeeper", "player-1"]:
+				continue
 			var text := str(message.get("text", "")).strip_edges()
 			if text.is_empty():
 				continue

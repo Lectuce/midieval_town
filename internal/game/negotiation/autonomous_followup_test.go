@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"math"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -279,5 +281,164 @@ func TestFollowupPayerDeclineReopensDirectorSelection(t *testing.T) {
 	_ = db.QueryRow(`SELECT quantity FROM npc_inventory WHERE npc_id='merchant' AND item_id='coin'`).Scan(&coins)
 	if coins != 15 {
 		t.Fatalf("expected 5 coins charged for innkeeper, remaining=%d", coins)
+	}
+}
+
+func TestFollowupTravellingAndShuttleMovement(t *testing.T) {
+	ctx := context.Background()
+	db := beginFollowup(t)
+	if _, err := db.Exec(`
+		UPDATE npcs SET position_x=407,position_y=-15,current_activity='idle' WHERE id='merchant';
+		UPDATE npcs SET position_x=252,position_y=35,current_activity='idle' WHERE id='porter';
+		UPDATE npcs SET position_x=425,position_y=100,current_activity='serving_guests' WHERE id='innkeeper';
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if err := transport.InitRoutes(ctx, db, "w", filepath.Join("..", "..", "..", "config", "town", "transport_routes.json")); err != nil {
+		t.Fatal(err)
+	}
+	followupStep(t, db, "director", "contact", "porter")
+
+	if _, err := transport.ClaimFollowup(ctx, db); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected ClaimFollowup blocked while travelling, got %v", err)
+	}
+	var activity string
+	if err := db.QueryRow(`SELECT current_activity FROM npcs WHERE id='merchant'`).Scan(&activity); err != nil || activity != "walking_to_followup" {
+		t.Fatalf("expected merchant walking_to_followup, got %q %v", activity, err)
+	}
+
+	var startTime string
+	_ = db.QueryRow(`SELECT game_time FROM worlds WHERE id='w'`).Scan(&startTime)
+	base, err := time.Parse(time.RFC3339Nano, startTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	advance := func(d time.Duration) *transport.Followup {
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := transport.AdvanceFollowupTransportTx(ctx, tx, "w", base.Add(d)); err != nil {
+			tx.Rollback()
+			t.Fatal(err)
+		}
+		f, err := transport.ReadFollowup(ctx, tx, "w", "n")
+		if err != nil {
+			tx.Rollback()
+			t.Fatal(err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+
+	f := advance(3 * time.Second)
+	if f.Phase != "travelling" {
+		t.Fatalf("expected still travelling after 3s, got %s", f.Phase)
+	}
+	var mx, my float64
+	_ = db.QueryRow(`SELECT position_x,position_y FROM npcs WHERE id='merchant'`).Scan(&mx, &my)
+	if mx == 407 && my == -15 {
+		t.Fatalf("merchant did not move during travelling")
+	}
+
+	f = advance(15 * time.Second)
+	if f.Phase != "carrier" {
+		t.Fatalf("expected carrier after arrival, got %s", f.Phase)
+	}
+	_ = db.QueryRow(`SELECT position_x,position_y,current_activity FROM npcs WHERE id='merchant'`).Scan(&mx, &my, &activity)
+	if activity != "idle" || math.Hypot(mx-252, my-35) > 20 {
+		t.Fatalf("merchant did not arrive beside porter cleanly: pos=(%v,%v) activity=%q", mx, my, activity)
+	}
+
+	followupStep(t, db, "carrier", "accept", "")
+	followupStep(t, db, "payer", "accept", "")
+
+	f = advance(15*time.Second + 15*time.Minute)
+	if f.Phase != "running" || f.Delivered != 0 {
+		t.Fatalf("expected mid-batch 0 running with 0 delivered, got phase=%s delivered=%d", f.Phase, f.Delivered)
+	}
+	var px, py float64
+	_ = db.QueryRow(`SELECT position_x,position_y FROM npcs WHERE id='porter'`).Scan(&px, &py)
+	if px == 252 && py == 35 {
+		t.Fatalf("porter did not walk toward cart site mid-batch 0")
+	}
+
+	f = advance(15*time.Second + 30*time.Minute)
+	if f.Delivered != 40 {
+		t.Fatalf("expected 40kg delivered after batch 0, got %d", f.Delivered)
+	}
+
+	f = advance(15*time.Second + 45*time.Minute)
+	_ = db.QueryRow(`SELECT position_x,position_y FROM npcs WHERE id='porter'`).Scan(&px, &py)
+	if px > 400 {
+		t.Fatalf("expected porter returning toward cart mid-batch 1, got (%v,%v)", px, py)
+	}
+
+	f = advance(15*time.Second + 90*time.Minute)
+	if f.Phase != "completed" || f.Delivered != 100 {
+		t.Fatalf("expected completed 100kg, got phase=%s delivered=%d", f.Phase, f.Delivered)
+	}
+	_ = db.QueryRow(`SELECT position_x,position_y,current_activity FROM npcs WHERE id='porter'`).Scan(&px, &py, &activity)
+	if math.Abs(px-252) > 0.01 || math.Abs(py-35) > 0.01 || activity != "idle" {
+		t.Fatalf("expected porter returned to home (252,35) idle, got (%v,%v) %q", px, py, activity)
+	}
+	for _, msg := range f.Messages {
+		if msg.Actor == "game_service" {
+			t.Fatalf("unexpected game_service narrator message in followup: %+v", msg)
+		}
+	}
+	var cartState string
+	if err := db.QueryRow(`SELECT repair_status FROM carts WHERE id='abandoned_cart'`).Scan(&cartState); err != nil {
+		t.Fatal(err)
+	}
+	if cartState != "damaged" {
+		t.Fatalf("expected cart to remain damaged, got %s", cartState)
+	}
+}
+
+func TestFollowupCancelDuringTravellingRestoresMerchant(t *testing.T) {
+	ctx := context.Background()
+	db := beginFollowup(t)
+	if _, err := db.Exec(`
+		UPDATE npcs SET position_x=407,position_y=-15,current_activity='idle' WHERE id='merchant';
+		UPDATE npcs SET position_x=252,position_y=35,current_activity='idle' WHERE id='porter';
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if err := transport.InitRoutes(ctx, db, "w", filepath.Join("..", "..", "..", "config", "town", "transport_routes.json")); err != nil {
+		t.Fatal(err)
+	}
+	followupStep(t, db, "director", "contact", "porter")
+
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := transport.CancelFollowupTx(ctx, tx, "w", "n"); err != nil {
+		tx.Rollback()
+		t.Fatal(err)
+	}
+	f, err := transport.ReadFollowup(ctx, tx, "w", "n")
+	if err != nil {
+		tx.Rollback()
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if f.Phase != "stopped" {
+		t.Fatalf("expected stopped phase, got %s", f.Phase)
+	}
+	var activity string
+	_ = db.QueryRow(`SELECT current_activity FROM npcs WHERE id='merchant'`).Scan(&activity)
+	if activity != "idle" {
+		t.Fatalf("expected merchant activity restored to idle, got %q", activity)
+	}
+	var jobCount int
+	_ = db.QueryRow(`SELECT COUNT(*) FROM followup_move_jobs WHERE meeting_id='n'`).Scan(&jobCount)
+	if jobCount != 0 {
+		t.Fatalf("expected followup_move_jobs cleared, got %d", jobCount)
 	}
 }

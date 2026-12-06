@@ -20,6 +20,7 @@ import (
 	"cybertown/internal/game/actor"
 	neg "cybertown/internal/game/negotiation"
 	"cybertown/internal/game/storage"
+	"cybertown/internal/game/transport"
 	"cybertown/internal/game/world"
 	"cybertown/internal/npc"
 	"github.com/anthropics/anthropic-sdk-go"
@@ -215,6 +216,9 @@ func fixture(path string, c Case) (*sql.DB, error) {
 		}
 		if c.Kind == "followup" {
 			if err = seedFollowupFixture(ctx, db, town, c); err != nil {
+				return fail(err)
+			}
+			if err = transport.InitRoutes(ctx, db, "w", filepath.Join(root, "config", "town", "transport_routes.json")); err != nil {
 				return fail(err)
 			}
 		}

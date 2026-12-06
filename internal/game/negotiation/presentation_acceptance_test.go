@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"cybertown/internal/game/repair"
 	"cybertown/internal/game/transport"
@@ -49,8 +50,47 @@ func TestPresentationAcceptanceSnapshots(t *testing.T) {
 	fdb := autonomousDB(t)
 	fw := claimDiscussionTest(t, fdb, DiscussionReview)
 	finishDiscussionTest(t, fdb, fw, DiscussionDecision{Action: "withdraw", Speech: "暂时不修车，我先把矿运回来。"})
+	if _, err := fdb.Exec(`
+		UPDATE npcs SET position_x=407,position_y=-15,current_activity='idle' WHERE id='merchant';
+		UPDATE npcs SET position_x=252,position_y=35,current_activity='idle' WHERE id='porter';
+		UPDATE npcs SET position_x=425,position_y=100,current_activity='serving_guests' WHERE id='innkeeper';
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if err := transport.InitRoutes(ctx, fdb, "w", filepath.Join("..", "..", "..", "config", "town", "transport_routes.json")); err != nil {
+		t.Fatal(err)
+	}
+	w2, err := transport.ClaimFollowup(ctx, fdb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := transport.FinishFollowup(ctx, fdb, w2, transport.FollowupDecision{Action: "contact", Candidate: "porter", Reason: "联系奥托分批运矿。"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	fviewTravelling, err := GetMeetingView(ctx, fdb, "w", "player", "n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshots = append(snapshots, map[string]any{"label": "followup_travelling", "negotiation": fviewTravelling})
+
+	tx, err := fdb.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var startTime string
+	_ = tx.QueryRow(`SELECT game_time FROM worlds WHERE id='w'`).Scan(&startTime)
+	base, err := time.Parse(time.RFC3339Nano, startTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := transport.AdvanceFollowupTransportTx(ctx, tx, "w", base.Add(time.Minute)); err != nil {
+		tx.Rollback()
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
 	for _, step := range []struct{ phase, action, candidate string }{
-		{"director", "contact", "porter"},
 		{"carrier", "accept", ""},
 		{"payer", "accept", ""},
 	} {
@@ -75,8 +115,8 @@ func TestPresentationAcceptanceSnapshots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(raw), "max_price_coins") || strings.Contains(string(raw), "evidence_event_ids") || strings.Contains(string(raw), "information_version") {
-		t.Fatal("private model input/plan leaked into public snapshots")
+	if strings.Contains(string(raw), "max_price_coins") || strings.Contains(string(raw), "evidence_event_ids") || strings.Contains(string(raw), "information_version") || strings.Contains(string(raw), "镇上消息") {
+		t.Fatal("private model input/plan or town narrator leaked into public snapshots")
 	}
 	if dir := os.Getenv("CYBERTOWN_ACCEPTANCE_DIR"); dir != "" {
 		if err := os.MkdirAll(dir, 0755); err != nil {

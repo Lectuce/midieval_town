@@ -48,7 +48,7 @@ func run() -> void:
 	var completed: Dictionary = {}
 	for sample in snapshots:
 		# Each file is an independent temporary world; reset its local session cache.
-		if sample.label in ["discussing", "pending", "blocked", "followup"]:
+		if sample.label in ["discussing", "pending", "blocked", "followup", "followup_travelling"]:
 			controls._session.clear()
 			controls._last_proposal_stamp = ""
 			panel.show_cards([])
@@ -58,9 +58,12 @@ func run() -> void:
 		check(not controls._status.text.contains("town-director"), "Internal actor ID was displayed")
 		check(not controls._status.text.contains("导演") and not view._status.text.contains("导演") and not view._text.text.contains("导演"), "Director meta-label leaked into UI")
 		check(not view._text.text.contains("远程接洽"), "Internal relay label leaked into UI")
+		check(not controls._status.text.contains("镇上消息") and not view._status.text.contains("镇上消息") and not view._text.text.contains("镇上消息"), "Town narrator leaked into UI")
 		check(panel._details.text.contains(Presentation.method_name(session.proposal)), "Missing method name")
+		if sample.label == "followup_travelling":
+			check(view._status.text.contains("马丁正前往") and view._status.text.contains("奥托"), "Missing followup travelling status")
 		if sample.label == "followup":
-			check(view._status.text.contains("分批运矿"), "Missing followup status")
+			check(view._status.text.contains("往返") and view._status.text.contains("奥托"), "Missing followup shuttle status")
 			check(view._text.text.contains("运矿进展") and view._text.text.contains("奥托") and not view._text.text.contains("porter"), "Followup transcript did not localize carrier")
 		if sample.label == "answer":
 			check(view._text.text.contains("回应：你最晚什么时候需要用车"), "Answer lost its question")

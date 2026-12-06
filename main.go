@@ -70,6 +70,9 @@ func main() {
 	if err := transport.InitCapabilities(ctx, db, config.World.ID, "config/town/transport-options.json"); err != nil {
 		log.Fatalf("initialize transport capabilities: %v", err)
 	}
+	if err := transport.InitRoutes(ctx, db, config.World.ID, "config/town/transport_routes.json"); err != nil {
+		log.Fatalf("initialize transport routes: %v", err)
+	}
 
 	if err := repair.ValidateRepairMethods(); err != nil {
 		log.Fatalf("validate repair methods: %v", err)

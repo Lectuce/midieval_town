@@ -454,8 +454,11 @@ func endDiscussionTx(
 			if err != nil {
 				return err
 			}
-			messages := []transport.FollowupMessage{{Actor: "game_service", Text: "维修交涉结束：" + reason + " 可考虑现有分批运输能力，将货车现场铁矿运至马丁仓库；仍需双方独立同意。"}}
+			messages := []transport.FollowupMessage{}
 			for _, line := range history {
+				if line.Actor == "game_service" {
+					continue
+				}
 				messages = append(messages, transport.FollowupMessage{Actor: line.Actor, Text: line.Speech})
 			}
 			if err := transport.EnqueueFollowupTx(ctx, tx, n.WorldID, n.ID, messages); err != nil {

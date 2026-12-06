@@ -90,7 +90,7 @@ func runFollowup(ctx context.Context, db *sql.DB, c Case, r *Recorder, s *direct
 	trace := []map[string]any{}
 	var err error
 	changed := false
-	for step := 0; step < 12; step++ {
+	for step := 0; step < 16; step++ {
 		view, e := neg.GetMeetingView(ctx, db, "w", "player", "n")
 		if e != nil {
 			err = e
@@ -99,6 +99,17 @@ func runFollowup(ctx context.Context, db *sql.DB, c Case, r *Recorder, s *direct
 		if view.Followup == nil {
 			err = fmt.Errorf("missing followup")
 			break
+		}
+		if view.Followup.Phase == "travelling" {
+			w, e := world.GetWorld(ctx, db, "w")
+			if e != nil {
+				err = e
+				break
+			}
+			if _, err = game.AdvanceWorldTime(ctx, db, "w", time.Minute, w.Revision); err != nil {
+				break
+			}
+			continue
 		}
 		if view.Followup.Phase == "running" {
 			w, e := world.GetWorld(ctx, db, "w")

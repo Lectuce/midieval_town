@@ -321,6 +321,13 @@ def grade(c, r):
             checks["change_revoked_old_offer"] = any(
                 "运输条件已变化，旧安排已撤销" in (m.get("text") or "")
                 for m in (f.get("messages") or [])
+            ) or (
+                accept_idx is not None
+                and any(
+                    ((t.get("input") or {}).get("state") or {}).get("phase") == "director"
+                    and not ((t.get("input") or {}).get("state") or {}).get("candidate")
+                    for t in trace[accept_idx + 1:]
+                )
             )
             checks["replanned_after_change"] = accept_idx is not None and any(
                 t.get("committed") and ((t.get("input") or {}).get("state") or {}).get("phase") == "director"

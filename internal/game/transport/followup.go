@@ -3,10 +3,12 @@ package transport
 import (
 	"context"
 	"crypto/sha256"
+	"cybertown/internal/game/model"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 )
 
@@ -167,7 +169,6 @@ func ClaimFollowup(ctx context.Context, db *sql.DB) (FollowupWork, error) {
 	}
 	if f.Calls >= 8 || f.Phase == "director" && f.DirectorCalls >= 3 {
 		f.Phase = "stopped"
-		f.Messages = append(f.Messages, FollowupMessage{"game_service", "后续运输协商预算已用完，未执行运输。"})
 		if err = saveFollowup(ctx, tx, *f); err != nil {
 			return FollowupWork{}, err
 		}
@@ -233,7 +234,6 @@ func FinishFollowup(ctx context.Context, db *sql.DB, w FollowupWork, d FollowupD
 	}
 	if callErr != nil {
 		f.Phase = "stopped"
-		f.Messages = append(f.Messages, FollowupMessage{"game_service", "后续运输协商未取得有效回复，没有授权运输。"})
 	} else if current.Snapshot != w.Snapshot {
 		resetFollowup(f)
 	} else {
@@ -248,7 +248,6 @@ func FinishFollowup(ctx context.Context, db *sql.DB, w FollowupWork, d FollowupD
 					return fmt.Errorf("invalid followup stop reason")
 				}
 				f.Phase = "stopped"
-				f.Messages = append(f.Messages, FollowupMessage{"game_service", "目前没有可行的分批运输安排，现场铁矿暂未起运：" + reason})
 				break
 			}
 			if d.Action != "contact" {
@@ -272,8 +271,52 @@ func FinishFollowup(ctx context.Context, db *sql.DB, w FollowupWork, d FollowupD
 				return fmt.Errorf("invalid followup reason")
 			}
 			f.Candidate = d.Candidate
-			f.Phase = "carrier"
-			f.Messages = append(f.Messages, FollowupMessage{"game_service", fmt.Sprintf("向%s提出分批运矿提议：%d千克铁矿分%d批运至马丁仓库，总运费%d枚，耗时%d分钟，等待%s决定。", f.Offer.Name, f.Offer.Quantity, f.Offer.Batches, f.Offer.TotalFee, f.Offer.TotalMinutes, f.Offer.Name)})
+			hasRoutes, err := hasTransportRoutesTx(ctx, tx, f.World)
+			if err != nil {
+				return err
+			}
+			if hasRoutes {
+				var mPos model.Position
+				var mActivity string
+				var mRev int64
+				if err = tx.QueryRowContext(ctx, `SELECT position_x,position_y,current_activity,revision FROM npcs WHERE world_id=? AND id='merchant'`, f.World).Scan(&mPos.X, &mPos.Y, &mActivity, &mRev); err != nil {
+					return err
+				}
+				route, speed, err := buildMeetRouteTx(ctx, tx, f.World, d.Candidate, mPos)
+				if err != nil {
+					return err
+				}
+				startedAt, err := time.Parse(time.RFC3339Nano, w.GameTime)
+				if err != nil {
+					return err
+				}
+				r, err := tx.ExecContext(ctx, `UPDATE npcs SET current_activity='walking_to_followup',revision=revision+1 WHERE world_id=? AND id='merchant' AND revision=?`, f.World, mRev)
+				if err != nil {
+					return err
+				}
+				n, _ := r.RowsAffected()
+				if n != 1 {
+					return fmt.Errorf("merchant state changed")
+				}
+				if err = saveFollowupMoveJobTx(ctx, tx, followupMoveJob{
+					World:               f.World,
+					Meeting:             f.Meeting,
+					Role:                "meet",
+					NPC:                 "merchant",
+					Candidate:           d.Candidate,
+					Points:              route,
+					Speed:               speed,
+					StartedAt:           startedAt,
+					PreviousActivity:    mActivity,
+					Origin:              mPos,
+					ExpectedNPCRevision: mRev + 1,
+				}); err != nil {
+					return err
+				}
+				f.Phase = "travelling"
+			} else {
+				f.Phase = "carrier"
+			}
 		case "carrier":
 			if d.Speech == "" || len([]rune(d.Speech)) > 256 {
 				return fmt.Errorf("invalid followup speech")
@@ -357,6 +400,16 @@ func startFollowupTransport(ctx context.Context, tx *sql.Tx, f *Followup, gameTi
 	if err != nil {
 		return err
 	}
+	var candOrigin model.Position
+	hasRoutes, err := hasTransportRoutesTx(ctx, tx, f.World)
+	if err != nil {
+		return err
+	}
+	if hasRoutes {
+		if err = tx.QueryRowContext(ctx, `SELECT position_x,position_y FROM npcs WHERE world_id=? AND id=?`, f.World, o.NPC).Scan(&candOrigin.X, &candOrigin.Y); err != nil {
+			return err
+		}
+	}
 	r, err = tx.ExecContext(ctx, `UPDATE npcs SET current_activity=?,revision=revision+1 WHERE world_id=? AND id=? AND revision=? AND current_activity=?`, "transport:"+f.Meeting, f.World, o.NPC, o.NPCRevision, o.Activity)
 	if err != nil {
 		return err
@@ -365,12 +418,28 @@ func startFollowupTransport(ctx context.Context, tx *sql.Tx, f *Followup, gameTi
 	if n != 1 {
 		return fmt.Errorf("carrier occupied")
 	}
+	if hasRoutes {
+		if err = saveFollowupMoveJobTx(ctx, tx, followupMoveJob{
+			World:               f.World,
+			Meeting:             f.Meeting,
+			Role:                "shuttle",
+			NPC:                 o.NPC,
+			Candidate:           o.NPC,
+			Points:              []model.Position{},
+			Speed:               24,
+			StartedAt:           start,
+			PreviousActivity:    o.Activity,
+			Origin:              candOrigin,
+			ExpectedNPCRevision: o.NPCRevision + 1,
+		}); err != nil {
+			return err
+		}
+	}
 	if _, err = tx.ExecContext(ctx, `UPDATE worlds SET revision=revision+1 WHERE id=?`, f.World); err != nil {
 		return err
 	}
 	f.Phase = "running"
 	f.ArriveAt = arrival.UTC().Format(time.RFC3339Nano)
-	f.Messages = append(f.Messages, FollowupMessage{"game_service", fmt.Sprintf("双方已确认：%s分%d批运输%d千克铁矿，马丁支付%d枚，预计%s送达。", o.Name, o.Batches, o.Quantity, o.TotalFee, f.ArriveAt)})
 	return nil
 }
 
@@ -386,9 +455,11 @@ func resetFollowup(f *Followup) {
 	f.Phase = "director"
 	f.Candidate = ""
 	f.Offer = TransportOffer{}
-	f.Messages = append(f.Messages, FollowupMessage{"game_service", "运输条件已变化，旧安排已撤销，需要重新选择并确认。"})
 }
 func AdvanceFollowupTransportTx(ctx context.Context, tx *sql.Tx, world string, now time.Time) error {
+	if err := AdvanceFollowupMovementTx(ctx, tx, world, now); err != nil {
+		return err
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT meeting_id FROM transport_followups WHERE world_id=? AND phase='running'`, world)
 	if err != nil {
 		return err
@@ -417,38 +488,95 @@ func AdvanceFollowupTransportTx(ctx context.Context, tx *sql.Tx, world string, n
 			return err
 		}
 		start := arrival.Add(-time.Duration(f.Offer.TotalMinutes) * time.Minute)
-		batches := int64(now.Sub(start) / (time.Duration(f.Offer.Minutes) * time.Minute))
+		batchDur := time.Duration(f.Offer.Minutes) * time.Minute
+		batches := int64(now.Sub(start) / batchDur)
 		delivered := min(f.Offer.Quantity, max(int64(0), batches)*f.Offer.Capacity)
 		delta := delivered - f.Delivered
-		if delta <= 0 {
-			continue
-		}
-		r, err := tx.ExecContext(ctx, `UPDATE cargo_stocks SET quantity_kg=quantity_kg-?,revision=revision+1 WHERE world_id=? AND location_id=? AND item_id=? AND quantity_kg>=?`, delta, world, "followup:"+id, IronOreItemID, delta)
+		shuttleJob, err := readFollowupMoveJobTx(ctx, tx, world, id, "shuttle")
 		if err != nil {
 			return err
 		}
-		n, _ := r.RowsAffected()
-		if n != 1 {
-			return fmt.Errorf("reserved cargo missing")
-		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO cargo_stocks(world_id,location_id,item_id,quantity_kg,revision) VALUES (?,?,?,?,1) ON CONFLICT(world_id,location_id,item_id) DO UPDATE SET quantity_kg=quantity_kg+excluded.quantity_kg,revision=revision+1`, world, CargoLocationMerchant, IronOreItemID, delta)
-		if err != nil {
-			return err
-		}
-		f.Delivered = delivered
-		if delivered == f.Offer.Quantity {
-			_, err = tx.ExecContext(ctx, `UPDATE npcs SET current_activity=?,revision=revision+1 WHERE world_id=? AND id=? AND current_activity=?`, f.Offer.Activity, world, f.Candidate, "transport:"+id)
+		if delta > 0 {
+			r, err := tx.ExecContext(ctx, `UPDATE cargo_stocks SET quantity_kg=quantity_kg-?,revision=revision+1 WHERE world_id=? AND location_id=? AND item_id=? AND quantity_kg>=?`, delta, world, "followup:"+id, IronOreItemID, delta)
 			if err != nil {
 				return err
 			}
+			n, _ := r.RowsAffected()
+			if n != 1 {
+				return fmt.Errorf("reserved cargo missing")
+			}
+			_, err = tx.ExecContext(ctx, `INSERT INTO cargo_stocks(world_id,location_id,item_id,quantity_kg,revision) VALUES (?,?,?,?,1) ON CONFLICT(world_id,location_id,item_id) DO UPDATE SET quantity_kg=quantity_kg+excluded.quantity_kg,revision=revision+1`, world, CargoLocationMerchant, IronOreItemID, delta)
+			if err != nil {
+				return err
+			}
+			f.Delivered = delivered
+		}
+		if delivered == f.Offer.Quantity {
+			if shuttleJob != nil {
+				_, err = tx.ExecContext(ctx, `UPDATE npcs SET current_activity=?,position_x=?,position_y=?,revision=revision+1 WHERE world_id=? AND id=? AND current_activity=?`, f.Offer.Activity, shuttleJob.Origin.X, shuttleJob.Origin.Y, world, f.Candidate, "transport:"+id)
+				if err != nil {
+					return err
+				}
+				if err = deleteFollowupMoveJobsTx(ctx, tx, world, id, "shuttle"); err != nil {
+					return err
+				}
+			} else {
+				_, err = tx.ExecContext(ctx, `UPDATE npcs SET current_activity=?,revision=revision+1 WHERE world_id=? AND id=? AND current_activity=?`, f.Offer.Activity, world, f.Candidate, "transport:"+id)
+				if err != nil {
+					return err
+				}
+			}
 			f.Phase = "completed"
-			f.Messages = append(f.Messages, FollowupMessage{"game_service", "分批运输完成，铁矿已进入马丁仓库。"})
-		} else {
-			f.Messages = append(f.Messages, FollowupMessage{"game_service", fmt.Sprintf("已送达%d/%d千克铁矿，剩余货物继续分批运输。", delivered, f.Offer.Quantity)})
+			if err = saveFollowup(ctx, tx, *f); err != nil {
+				return err
+			}
+			continue
 		}
-		if err = saveFollowup(ctx, tx, *f); err != nil {
-			return err
+		if delta > 0 {
+			if err = saveFollowup(ctx, tx, *f); err != nil {
+				return err
+			}
 		}
+		if shuttleJob != nil && now.After(start) {
+			if err = advanceShuttlePositionTx(ctx, tx, world, id, f.Candidate, shuttleJob.Origin, start, now, batchDur, int(max(int64(0), batches))); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func advanceShuttlePositionTx(ctx context.Context, tx *sql.Tx, world, meeting, candidate string, origin model.Position, start, now time.Time, batchDur time.Duration, batchIndex int) error {
+	approach, _, err := loadTransportRouteTx(ctx, tx, world, "approach_"+candidate+"_to_cart")
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+	shuttle, _, err := loadTransportRouteTx(ctx, tx, world, "shuttle_cart_to_warehouse")
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+	if len(approach) > 0 && math.Hypot(origin.X-approach[0].X, origin.Y-approach[0].Y) > 1 {
+		approach = append([]model.Position{origin}, approach...)
+	}
+	batchElapsed := now.Sub(start) - time.Duration(batchIndex)*batchDur
+	progress := float64(batchElapsed) / float64(batchDur)
+	pos, err := shuttlePosition(approach, shuttle, batchIndex, progress)
+	if err != nil {
+		return err
+	}
+	var curX, curY float64
+	if err = tx.QueryRowContext(ctx, `SELECT position_x,position_y FROM npcs WHERE world_id=? AND id=?`, world, candidate).Scan(&curX, &curY); err != nil {
+		return err
+	}
+	if math.Abs(pos.X-curX) > 0.01 || math.Abs(pos.Y-curY) > 0.01 {
+		_, err = tx.ExecContext(ctx, `UPDATE npcs SET position_x=?,position_y=?,revision=revision+1 WHERE world_id=? AND id=? AND current_activity=?`, pos.X, pos.Y, world, candidate, "transport:"+meeting)
+		return err
 	}
 	return nil
 }

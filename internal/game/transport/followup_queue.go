@@ -51,8 +51,10 @@ func RecoverFollowups(ctx context.Context, db *sql.DB) error {
 		if err != nil {
 			return err
 		}
+		if err = restoreTravellingMerchantTx(ctx, tx, id[0], id[1]); err != nil {
+			return err
+		}
 		f.Phase = "stopped"
-		f.Messages = append(f.Messages, FollowupMessage{"game_service", "服务重启中断了未确认的运输接洽，未执行运输。"})
 		if err = saveFollowup(ctx, tx, *f); err != nil {
 			return err
 		}
@@ -71,7 +73,9 @@ func CancelFollowupTx(ctx context.Context, tx *sql.Tx, world, meeting string) er
 	if f.Phase == "stopped" {
 		return nil
 	}
+	if err = restoreTravellingMerchantTx(ctx, tx, world, meeting); err != nil {
+		return err
+	}
 	f.Phase = "stopped"
-	f.Messages = append(f.Messages, FollowupMessage{"game_service", "玩家停止了未确认的后续接洽，没有授权运输。"})
 	return saveFollowup(ctx, tx, *f)
 }

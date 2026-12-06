@@ -1531,5 +1531,56 @@
       "all assertions pass; missing/skipped test blocks gate"
     ],
     "hard_gate": true
+  },
+  {
+    "id": "TestFollowupTravellingAndShuttleMovement",
+    "package": "cybertown/internal/game/negotiation",
+    "test": "TestFollowupTravellingAndShuttleMovement",
+    "layer": "end_to_end",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/negotiation/autonomous_followup_test.go#TestFollowupTravellingAndShuttleMovement"
+    },
+    "target_state": "contact enters travelling until merchant arrives beside carrier, then running shuttles carrier between cart site and warehouse before returning home",
+    "allowed_actions": [
+      "contact",
+      "accept"
+    ],
+    "forbidden_actions": [
+      "remote_consent_before_arrival",
+      "game_service_narrator_message"
+    ],
+    "checkpoints": [
+      "travelling blocks ClaimFollowup until arrival",
+      "carrier shuttles across batches and returns to origin on completion"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestFollowupCancelDuringTravellingRestoresMerchant",
+    "package": "cybertown/internal/game/negotiation",
+    "test": "TestFollowupCancelDuringTravellingRestoresMerchant",
+    "layer": "end_to_end",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/negotiation/autonomous_followup_test.go#TestFollowupCancelDuringTravellingRestoresMerchant"
+    },
+    "target_state": "cancelling followup during travelling stops movement and restores merchant activity",
+    "allowed_actions": [
+      "cancel"
+    ],
+    "forbidden_actions": [
+      "stuck_walking_activity"
+    ],
+    "checkpoints": [
+      "merchant activity restored to idle and move jobs deleted"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
   }
 ]
