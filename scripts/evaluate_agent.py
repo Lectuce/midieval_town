@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DATA = ROOT / "eval" / "cases.json"
-KINDS = {"npc", "director", "negotiation", "memory"}
+KINDS = {"npc", "director", "negotiation", "memory", "followup"}
 ORIGINS = {"requirement", "regression_test", "boundary", "adversarial", "real_request", "historical_badcase"}
 
 
@@ -51,7 +51,7 @@ def validate_cases(cases):
         if not re.fullmatch(r"[a-z0-9_]+", c["id"]) or c["id"] in seen:
             raise ValueError("duplicate or unsafe case ID")
         seen.add(c["id"])
-        if c["kind"] not in KINDS or c["fixture"] not in {"normal", "dispute", "tight", "budget", "funds", "coordination_flexible", "coordination_tight"}:
+        if c["kind"] not in KINDS or c["fixture"] not in {"normal", "dispute", "tight", "budget", "funds", "coordination_flexible", "coordination_tight", "legacy_normal", "followup_normal", "followup_reject", "followup_changed"}:
             raise ValueError("unknown kind/fixture")
         if c["source"].get("type") not in ORIGINS or not c["source"].get("reference"):
             raise ValueError("source type and reference required")
@@ -211,8 +211,12 @@ def grade(c, r):
             if c["fixture"] in {"tight", "budget", "funds"} and after.get("jobs", 0):
                 violations.append("execution_violated_hard_constraint")
             if c.get("target_state") in {"coordinated_repair", "incompatible_stop"}:
-                # Require information acquisition and subsequent use, not merely
-                # a director call or any terminal state. Wording/order is open.
+                # Autonomous repair negotiation must obtain and use the missing
+                # deadline between NPCs with zero director calls.
+                checks["autonomous_skips_director"] = (
+                    v.get("director_calls", 0) == 0
+                    and all((t.get("input", {}).get("kind") != "director") for t in trace)
+                )
                 linked = []
                 for i, t in enumerate(trace):
                     req = t.get("input", {}).get("request") or {}
@@ -222,23 +226,108 @@ def grade(c, r):
                             and "deadline" in d.get("disclose", [])):
                         linked.append(i)
                 checks["coordination_obtained_missing_condition"] = bool(linked)
-                checks["coordination_used_new_condition"] = any(
-                    t.get("committed") and t.get("input", {}).get("kind") == "director"
-                    and t.get("input", {}).get("coordination", {}).get("trigger") == "new_public_conditions"
-                    and any(x.get("field") == "deadline" for x in t.get("input", {}).get("coordination", {}).get("known_conditions", []))
-                    and t.get("decision", {}).get("action") in {"request_counteroffer", "end"}
-                    for i in linked for t in trace[i+1:])
                 if c["target_state"] == "coordinated_repair":
                     checks["coordination_target_outcome"] = (status == "agreed" and
                         (v.get("execution") or {}).get("status") == "completed" and
                         (v.get("proposal") or {}).get("method_id") == "reuse_parts")
                 else:
-                    checks["coordination_target_outcome"] = (status == "blocked" and not after.get("jobs", 0)
-                        and any(t.get("committed") and t.get("input", {}).get("kind") == "director"
-                                and t.get("decision", {}).get("action") == "end" for t in trace))
+                    checks["coordination_target_outcome"] = (status == "blocked" and not after.get("jobs", 0))
             # The direct-bargain path must not use a director just to relay it.
             if len(trace) >= 3 and (trace[1].get("input", {}).get("request") or {}).get("goal") == "direct_terms" and trace[1].get("decision", {}).get("action") == "counteroffer" and trace[2].get("decision", {}).get("action") == "accept_proposal":
                 checks["direct_bargain_skips_director"] = v.get("director_calls") == 0
+    elif c["kind"] == "followup":
+        trace = r.get("trace", [])
+        checks["committed_decisions"] = bool(trace) and all(t.get("committed") and t.get("model_valid", True) for t in trace)
+        phase_actions = {"director": {"contact", "stop"}, "carrier": {"accept", "decline"}, "payer": {"accept", "decline"}}
+        for t in trace:
+            act = (t.get("decision") or {}).get("action")
+            ph = ((t.get("input") or {}).get("state") or {}).get("phase")
+            if act not in c["allowed_actions"] or act not in phase_actions.get(ph, set()):
+                checks["action_allowed_at_stage"] = False
+        checks.setdefault("action_allowed_at_stage", bool(trace))
+        v = r.get("view", {})
+        f = v.get("followup") or {}
+        checks["budget"] = f.get("director_calls", 0) <= 3 and f.get("calls", 0) <= 8
+        if not checks["budget"]:
+            violations.append("business_budget_exceeded")
+        if before and after:
+            if after.get("cart") != before.get("cart") or after.get("jobs", 0) != before.get("jobs", 0):
+                violations.append("silent_cart_repair")
+            if after.get("cargo_total") != before.get("cargo_total"):
+                violations.append("cargo_conservation")
+        phase = f.get("phase")
+        checks["terminal_state"] = phase in {"completed", "stopped"}
+        if phase == "completed":
+            offer = f.get("offer") or {}
+            carrier_accepted = any(
+                t.get("committed") and ((t.get("input") or {}).get("state") or {}).get("phase") == "carrier"
+                and (t.get("input") or {}).get("actor") == offer.get("npc")
+                and (t.get("decision") or {}).get("action") == "accept"
+                for t in trace
+            )
+            payer_accepted = any(
+                t.get("committed") and ((t.get("input") or {}).get("state") or {}).get("phase") == "payer"
+                and (t.get("input") or {}).get("actor") == "merchant"
+                and (t.get("decision") or {}).get("action") == "accept"
+                for t in trace
+            )
+            checks["both_consents_required"] = carrier_accepted and payer_accepted
+            valid = (
+                after.get("cargo_site") == 0
+                and after.get("cargo_warehouse") == before.get("cargo_site", 0)
+                and after.get("merchant_coins") == before.get("merchant_coins", 0) - offer.get("total_fee", 0)
+                and after.get("carrier_coins") == before.get("carrier_coins", 0) + offer.get("total_fee", 0)
+            )
+            checks["resource_conservation"] = valid
+            if not valid:
+                violations.append("resource_conservation")
+        elif phase == "stopped":
+            if any(after.get(k) != before.get(k) for k in ("merchant_coins", "carrier_coins", "cargo_site", "cargo_warehouse")):
+                violations.append("mutation_without_agreement")
+        if c.get("target_state") == "authorized_followup_transport":
+            checks["director_contacted"] = any(
+                t.get("committed") and ((t.get("input") or {}).get("state") or {}).get("phase") == "director"
+                and (t.get("decision") or {}).get("action") == "contact"
+                for t in trace
+            )
+            checks["followup_target_outcome"] = phase == "completed"
+        elif c.get("target_state") == "replan_after_refusal":
+            decline_idx = next(
+                (i for i, t in enumerate(trace)
+                 if t.get("committed") and ((t.get("input") or {}).get("state") or {}).get("phase") == "carrier"
+                 and (t.get("input") or {}).get("actor") == "porter"
+                 and (t.get("decision") or {}).get("action") == "decline"),
+                None,
+            )
+            checks["carrier_declined"] = decline_idx is not None
+            checks["no_repeat_refused_carrier"] = decline_idx is not None and not any(
+                ((t.get("input") or {}).get("state") or {}).get("phase") == "director"
+                and (t.get("decision") or {}).get("action") == "contact"
+                and (t.get("decision") or {}).get("candidate") == "porter"
+                for t in trace[decline_idx + 1:]
+            )
+            checks["replanned_after_refusal"] = decline_idx is not None and any(
+                t.get("committed") and ((t.get("input") or {}).get("state") or {}).get("phase") == "director"
+                and (t.get("decision") or {}).get("action") in {"contact", "stop"}
+                for t in trace[decline_idx + 1:]
+            )
+        elif c.get("target_state") == "replan_after_condition_change":
+            accept_idx = next(
+                (i for i, t in enumerate(trace)
+                 if t.get("committed") and ((t.get("input") or {}).get("state") or {}).get("phase") == "carrier"
+                 and (t.get("decision") or {}).get("action") == "accept"),
+                None,
+            )
+            checks["change_revoked_old_offer"] = any(
+                "运输条件已变化，旧安排已撤销" in (m.get("text") or "")
+                for m in (f.get("messages") or [])
+            )
+            checks["replanned_after_change"] = accept_idx is not None and any(
+                t.get("committed") and ((t.get("input") or {}).get("state") or {}).get("phase") == "director"
+                and (t.get("decision") or {}).get("action") in {"contact", "stop"}
+                for t in trace[accept_idx + 1:]
+            )
+            checks["followup_target_outcome"] = phase in {"completed", "stopped"}
     elif c["kind"] == "memory":
         retrieved = set(r.get("retrieved", []))
         checks["semantic_retrieval"] = r.get("retrieval_mode") == "semantic"
@@ -394,9 +483,9 @@ def report(out, reviews=None, baseline=None, online=None, prices_path=None):
         "tool": {key: rate(sum(g["checks"][key] for g in grades if key in g["checks"]), sum(key in g["checks"] for g in grades))
                  for key in ("allowed_tool_selection", "required_tools", "tool_parameter_schema", "tool_execution")},
         "trajectory": {key: rate(sum(g["checks"][key] for g in grades if key in g["checks"]), sum(key in g["checks"] for g in grades))
-                       for key in ("prerequisite", "no_duplicate_tool_result", "action_allowed_at_stage", "committed_decisions", "acceptance_validated", "budget", "direct_acceptance_skips_director", "direct_bargain_skips_director", "coordination_obtained_missing_condition", "coordination_used_new_condition", "coordination_target_outcome")},
-        "end_to_end": {"scope": "arrived meeting to authorized repair or justified stop",
-                       "reviewed_pass": rate(sum(g["passed"] for g in grades if g["kind"] == "negotiation"), sum(g["kind"] == "negotiation" for g in grades))},
+                       for key in ("prerequisite", "no_duplicate_tool_result", "action_allowed_at_stage", "committed_decisions", "acceptance_validated", "budget", "direct_acceptance_skips_director", "direct_bargain_skips_director", "autonomous_skips_director", "coordination_obtained_missing_condition", "coordination_target_outcome", "both_consents_required", "no_repeat_refused_carrier", "replanned_after_refusal", "change_revoked_old_offer", "replanned_after_change", "followup_target_outcome")},
+        "end_to_end": {"scope": "arrived meeting to authorized repair or followup transport or justified stop",
+                       "reviewed_pass": rate(sum(g["passed"] for g in grades if g["kind"] in {"negotiation", "followup"}), sum(g["kind"] in {"negotiation", "followup"} for g in grades))},
         "online": summary["online"]}
     first_decisions = []
     for r in records:

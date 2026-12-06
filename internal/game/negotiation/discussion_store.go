@@ -444,6 +444,25 @@ func endDiscussionTx(
 	}
 
 	n.Revision++
+	if status == "blocked" {
+		var autonomous bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM negotiation_discussion_data WHERE world_id=? AND event_id=? AND json_extract(payload_json,'$.dialogue_version')=1)`, n.WorldID, discussionID(n.ID, "opening")).Scan(&autonomous); err != nil {
+			return err
+		}
+		if autonomous {
+			history, err := discussionHistoryTx(ctx, tx, n.WorldID, n.ID)
+			if err != nil {
+				return err
+			}
+			messages := []transport.FollowupMessage{{Actor: "game_service", Text: "维修交涉结束：" + reason + " 可考虑现有分批运输能力，将货车现场铁矿运至马丁仓库；仍需双方独立同意。"}}
+			for _, line := range history {
+				messages = append(messages, transport.FollowupMessage{Actor: line.Actor, Text: line.Speech})
+			}
+			if err := transport.EnqueueFollowupTx(ctx, tx, n.WorldID, n.ID, messages); err != nil {
+				return err
+			}
+		}
+	}
 	if err := insertDiscussionEventTx(
 		ctx, tx, n, discussionID(n.ID, "ended"),
 		"game_service", "", "ended", "",
@@ -518,7 +537,7 @@ func EnsureDiscussionStarted(
 	if err := insertDiscussionEventTx(
 		ctx, tx, n, openingID, "game_service", "",
 		"proposal", "", text, "done", "opening", "",
-		true, discussionPayload{},
+		true, discussionPayload{DialogueVersion: 1},
 	); err != nil {
 		return err
 	}

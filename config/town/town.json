@@ -29,6 +29,13 @@
   ],
   "npcs": [
     {
+      "world_id": "town-1", "id": "porter", "name": "奥托", "role": "porter",
+      "persona": "务实、守约，以搬运为生。按公示条件决定接单，忙碌时不重复承诺。",
+      "background": "镇上的搬运工，拥有一辆手推车，能按公示运力分批搬运铁矿。",
+      "scene_id": "town", "position": {"x": 252, "y": 35}, "floor": 0,
+      "current_activity": "idle", "revision": 1
+    },
+    {
       "world_id": "town-1",
       "id": "guard",
       "name": "埃德蒙",
@@ -116,7 +123,7 @@
     "name": "玛莎",
     "role": "innkeeper",
     "persona": "热情、观察敏锐，喜欢谈论有来源的镇上传闻。",
-    "background": "经营镇上的酒馆，经常从旅人和商队那里听到消息。",
+    "background": "经营镇上的酒馆，经常从旅人和商队那里听到消息。店里有一辆小推车，空闲时可按公示条件分批搬运货物；是否接单由玛莎自己决定。",
     "scene_id": "town",
     "position": {
       "x": 425,

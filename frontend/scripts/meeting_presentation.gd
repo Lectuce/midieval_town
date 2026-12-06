@@ -3,7 +3,8 @@ extends RefCounted
 # Only present public snapshots; never infer execution from an agreement.
 static func actor_name(actor: String) -> String:
 	return str({"merchant": "马丁", "blacksmith": "罗兰", "player-1": "你",
-		"game_service": "会面安排"}.get(actor, "参与者"))
+		"game_service": "会面安排", "town-director": "导演安排",
+		"porter": "奥托", "innkeeper": "玛莎"}.get(actor, "参与者"))
 
 
 static func method_name(card: Dictionary) -> String:
@@ -61,6 +62,14 @@ static func proposal_text(card: Dictionary) -> String:
 static func session_text(session: Dictionary) -> String:
 	if session.is_empty():
 		return "发出邀请后，由马丁和罗兰决定是否赴约。"
+	var followup = session.get("followup")
+	if followup is Dictionary:
+		var phase := str(followup.get("phase", ""))
+		return "维修未达成协议 · 后续运输\n" + str({
+			"director": "正在选择后续接洽对象", "carrier": "等待运力提供者决定",
+			"payer": "等待马丁确认费用", "running": "已授权分批运输，预计送达：" + game_time(str(followup.get("arrive_at", ""))),
+			"completed": "运输完成，铁矿已进入马丁仓库", "stopped": "后续安排已停止"
+		}.get(phase, "正在查询"))
 	var state := str(session.get("status", ""))
 	var execution = session.get("execution")
 	if state == "agreed" and execution is Dictionary:

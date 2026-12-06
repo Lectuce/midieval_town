@@ -462,6 +462,9 @@ func AdvanceWorldTime(
 		)
 	}
 
+	if err := transport.AdvanceFollowupTransportTx(ctx, tx, worldID, nextTime); err != nil {
+		return worldstate.World{}, fmt.Errorf("advance followup transport: %w", err)
+	}
 	// 5. 时间、维修记录、货车状态一起提交。
 	err = tx.Commit()
 	if err != nil {

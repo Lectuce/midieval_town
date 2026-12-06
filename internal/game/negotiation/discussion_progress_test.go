@@ -51,6 +51,10 @@ func discussionDB(t *testing.T) *sql.DB {
 	if err := EnsureDiscussionStarted(ctx, db, "w", "n"); err != nil {
 		t.Fatal(err)
 	}
+	// Historical protocol fixtures preserve compatibility for saved meetings.
+	if _, err := db.Exec(`UPDATE negotiation_discussion_data SET payload_json='{}' WHERE kind='opening'`); err != nil {
+		t.Fatal(err)
+	}
 	return db
 }
 

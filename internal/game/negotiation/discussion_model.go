@@ -84,6 +84,7 @@ type DiscussionLine struct {
 }
 
 type DiscussionInput struct {
+	Autonomous         bool                    `json:"autonomous"`
 	SourceEventID      string                  `json:"source_event_id"`
 	DisputeEventID     string                  `json:"dispute_event_id"`
 	InformationVersion string                  `json:"information_version"`
@@ -116,6 +117,7 @@ type DiscussionWork struct {
 // 存在数据库中的结构化结果。
 // Private 的内容不会从会面接口返回给玩家。
 type discussionPayload struct {
+	DialogueVersion    int                  `json:"dialogue_version,omitempty"`
 	InformationVersion string               `json:"information_version,omitempty"`
 	DisputeEventID     string               `json:"dispute_event_id,omitempty"`
 	Request            *DiscussionRequest   `json:"request,omitempty"`
@@ -195,6 +197,9 @@ func ValidateDiscussionDecision(
 	input DiscussionInput,
 	d DiscussionDecision,
 ) error {
+	if input.Autonomous && d.Action == "ask_question" {
+		return validateNPCQuestion(input, d)
+	}
 	allowed := false
 	for _, action := range AllowedDiscussionActions(input.Kind, input.ActorID) {
 		if d.Action == action {

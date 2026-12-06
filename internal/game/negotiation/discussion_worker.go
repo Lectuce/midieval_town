@@ -133,6 +133,11 @@ func ClaimDiscussion(
 	}
 
 	w.Input.Proposal = p
+	var dialogueVersion int
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(json_extract(payload_json,'$.dialogue_version'),0) FROM negotiation_discussion_data WHERE world_id=? AND event_id=?`, worldID, discussionID(n.ID, "opening")).Scan(&dialogueVersion); err != nil {
+		return w, err
+	}
+	w.Input.Autonomous = dialogueVersion >= 1
 	// All currently public utterances were heard by participants present at this meeting.
 	// Also backfill receipts for pre-upgrade public history; private events stay private.
 	_, err = tx.ExecContext(ctx, `
@@ -212,6 +217,9 @@ func ClaimDiscussion(
 	w.Input.AllowedActions = AllowedDiscussionActions(
 		w.Input.Kind, w.Input.ActorID,
 	)
+	if w.Input.Autonomous && w.Input.Kind != DiscussionDirector {
+		w.Input.AllowedActions = append(w.Input.AllowedActions, "ask_question")
+	}
 	if len(w.Input.AllowedActions) == 0 {
 		return w, ErrDiscussionInput
 	}
@@ -380,6 +388,9 @@ func applyNPCDecisionTx(
 	conditions, err := resolveDisclosures(w.Input, d.Disclose)
 	if err != nil {
 		return err
+	}
+	if w.Input.Autonomous && d.Action == "ask_question" {
+		return applyNPCQuestionTx(ctx, tx, n, w, d, responseID)
 	}
 
 	if d.Action == "counteroffer" {
@@ -551,6 +562,9 @@ func applyNPCDecisionTx(
 				ctx, tx, n, "blocked", "同一分歧没有变化，本次商量暂时停止。",
 			)
 		}
+		if w.Input.Autonomous {
+			return queueNPCResponseTx(ctx, tx, n, w, responseID, "blacksmith", DiscussionCounter, d.Topic, d.Speech)
+		}
 		if directRequest != nil {
 			return queueDiscussionTx(ctx, tx, n, responseID, "blacksmith", DiscussionCounter, d.Topic)
 		}
@@ -562,6 +576,13 @@ func applyNPCDecisionTx(
 		)
 
 	case "clarify":
+		if w.Input.Autonomous {
+			target, kind := "merchant", DiscussionReview
+			if w.Input.ActorID == "merchant" {
+				target, kind = "blacksmith", DiscussionCounter
+			}
+			return queueNPCResponseTx(ctx, tx, n, w, responseID, target, kind, d.Topic, d.Speech)
+		}
 		// A failed direct bargain is new coordination work, even if the worker
 		// keeps their terms. Do not equate that with an explicit withdrawal.
 		if w.Input.Request != nil && w.Input.Request.Goal == GoalDirectTerms {

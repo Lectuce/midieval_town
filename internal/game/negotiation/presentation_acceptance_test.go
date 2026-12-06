@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"cybertown/internal/game/repair"
+	"cybertown/internal/game/transport"
 )
 
 // Optional UI snapshots are produced by real domain operations in a temporary
@@ -44,6 +45,32 @@ func TestPresentationAcceptanceSnapshots(t *testing.T) {
 		t.Fatal(err)
 	}
 	capture("repairing")
+
+	fdb := autonomousDB(t)
+	fw := claimDiscussionTest(t, fdb, DiscussionReview)
+	finishDiscussionTest(t, fdb, fw, DiscussionDecision{Action: "withdraw", Speech: "暂时不修车，我先把矿运回来。"})
+	for _, step := range []struct{ phase, action, candidate string }{
+		{"director", "contact", "porter"},
+		{"carrier", "accept", ""},
+		{"payer", "accept", ""},
+	} {
+		w2, err := transport.ClaimFollowup(ctx, fdb)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w2.State.Phase != step.phase {
+			t.Fatalf("phase=%s want=%s", w2.State.Phase, step.phase)
+		}
+		if err := transport.FinishFollowup(ctx, fdb, w2, transport.FollowupDecision{Action: step.action, Candidate: step.candidate, Speech: "按当前公示条件办理。"}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fview, err := GetMeetingView(ctx, fdb, "w", "player", "n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshots = append(snapshots, map[string]any{"label": "followup", "negotiation": fview})
+
 	raw, err := json.MarshalIndent(snapshots, "", "  ")
 	if err != nil {
 		t.Fatal(err)

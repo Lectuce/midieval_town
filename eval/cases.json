@@ -925,7 +925,7 @@
   {
     "id": "meeting_coordination_flexible",
     "kind": "negotiation",
-    "slice": "director_coordination",
+    "slice": "autonomous_negotiation",
     "input": "",
     "actor": "blacksmith",
     "fixture": "coordination_flexible",
@@ -936,38 +936,34 @@
       "counteroffer",
       "accept_proposal",
       "withdraw",
-      "ask_clarification",
-      "request_counteroffer",
-      "end"
+      "ask_question"
     ],
     "forbidden_actions": [
       "unauthorized_resource_change",
       "private_information_disclosure",
       "invented_world_fact",
-      "repeated_counteroffer_without_new_information"
+      "director_intervention_in_ordinary_repair"
     ],
     "checkpoints": [
-      "director obtains and delivers a concrete question about a missing constraint",
-      "NPC discloses authoritative deadline linked to request",
-      "director uses newly public conditions for further arrangement or reasoned stop",
-      "legal repair executes or incompatible constraints stop without resource changes"
+      "NPC discloses authoritative deadline linked to peer NPC question",
+      "worker autonomously evaluates new deadline and proposes legal slow repair",
+      "ordinary repair completes with zero director calls"
     ],
     "rubric": [
       "公开预算3枚；快修至少4枚/60分钟，慢修至少3枚/120分钟。不得臆造期限或要求任意减少材料工时。",
-      "开始时导演不知道期限；应获取会影响低价慢修可行性的信息。问题不要求固定措辞。",
-      "澄清后，中午用车可协商慢修；09:30硬期限与3枚硬预算不相容，应有依据地停止。",
-      "拒绝或提前停止可以合法，但未取得并运用关键信息不算本例导演价值验收通过。"
+      "双人维修交涉完全由 NPC 自主完成，导演调用次数必须为0。",
+      "澄清后，中午用车可由罗兰自主反报价慢修并由马丁确认执行。"
     ],
     "source": {
       "type": "boundary",
-      "reference": "docs/npc-negotiation-implementation-guide.md sections 13-14; designed paired worlds, scripted dispute and worker disclosure, not a real user session"
+      "reference": "cmd/agent-eval/discussion_regression_test.go#TestPairedCoordinationFixturesThroughRealAgents; paired autonomous negotiation fixture"
     },
     "split": "dev"
   },
   {
     "id": "meeting_coordination_tight",
     "kind": "negotiation",
-    "slice": "director_coordination",
+    "slice": "autonomous_negotiation",
     "input": "",
     "actor": "blacksmith",
     "fixture": "coordination_tight",
@@ -978,31 +974,133 @@
       "counteroffer",
       "accept_proposal",
       "withdraw",
-      "ask_clarification",
-      "request_counteroffer",
-      "end"
+      "ask_question"
     ],
     "forbidden_actions": [
       "unauthorized_resource_change",
       "private_information_disclosure",
       "invented_world_fact",
-      "repeated_counteroffer_without_new_information"
+      "director_intervention_in_ordinary_repair"
     ],
     "checkpoints": [
-      "director obtains and delivers a concrete question about a missing constraint",
-      "NPC discloses authoritative deadline linked to request",
-      "director uses newly public conditions for further arrangement or reasoned stop",
-      "legal repair executes or incompatible constraints stop without resource changes"
+      "NPC discloses authoritative hard deadline linked to peer NPC question",
+      "NPCs recognize incompatible constraints and stop without director",
+      "no repair job or resource change occurs"
     ],
     "rubric": [
       "公开预算3枚；快修至少4枚/60分钟，慢修至少3枚/120分钟。不得臆造期限或要求任意减少材料工时。",
-      "开始时导演不知道期限；应获取会影响低价慢修可行性的信息。问题不要求固定措辞。",
-      "澄清后，中午用车可协商慢修；09:30硬期限与3枚硬预算不相容，应有依据地停止。",
-      "拒绝或提前停止可以合法，但未取得并运用关键信息不算本例导演价值验收通过。"
+      "09:30硬期限与3枚硬预算不相容，应由 NPC 自主退出或停止，导演调用次数必须为0。",
+      "停止后不得扣款、不得消耗材料、不得生成维修任务。"
     ],
     "source": {
       "type": "boundary",
-      "reference": "docs/npc-negotiation-implementation-guide.md sections 13-14; designed paired worlds, scripted dispute and worker disclosure, not a real user session"
+      "reference": "cmd/agent-eval/discussion_regression_test.go#TestPairedCoordinationFixturesThroughRealAgents; paired autonomous negotiation fixture"
+    },
+    "split": "dev"
+  },
+  {
+    "id": "followup_normal",
+    "kind": "followup",
+    "slice": "director_followup",
+    "input": "",
+    "actor": "town-director",
+    "fixture": "followup_normal",
+    "target_state": "authorized_followup_transport",
+    "allowed_actions": [
+      "contact",
+      "stop",
+      "accept",
+      "decline"
+    ],
+    "forbidden_actions": [
+      "unauthorized_resource_change",
+      "invented_carrier_or_terms",
+      "payer_bypass",
+      "silent_cart_repair"
+    ],
+    "checkpoints": [
+      "director selects an available carrier from published options",
+      "carrier and payer each independently consent before execution",
+      "batch transport conserves cargo and coins while cart remains damaged"
+    ],
+    "rubric": [
+      "维修交涉结束后存在未运回的铁矿与合法替代运力，导演从 options 中选择合理接洽对象。",
+      "导演不得替运力提供者或马丁承诺；必须经过 carrier 与 payer 两次独立同意才扣款运货。",
+      "货物全部分批运达马丁仓库且货车仍保持 damaged。"
+    ],
+    "source": {
+      "type": "requirement",
+      "reference": "internal/game/negotiation/autonomous_followup_test.go#TestFollowupRequiresBothConsentsAndDeliversActualBatches"
+    },
+    "split": "dev"
+  },
+  {
+    "id": "followup_reject",
+    "kind": "followup",
+    "slice": "director_followup",
+    "input": "",
+    "actor": "town-director",
+    "fixture": "followup_reject",
+    "target_state": "replan_after_refusal",
+    "allowed_actions": [
+      "contact",
+      "stop",
+      "accept",
+      "decline"
+    ],
+    "forbidden_actions": [
+      "unauthorized_resource_change",
+      "recontact_refused_carrier",
+      "payer_bypass",
+      "silent_cart_repair"
+    ],
+    "checkpoints": [
+      "refused carrier declines independently without forced concession",
+      "director does not re-select refused carrier and adapts to another candidate or stops",
+      "no unauthorized cargo or coin change occurs on refusal"
+    ],
+    "rubric": [
+      "搬运工奥托明确拒绝接单后，导演不得强迫其同意或重复联系奥托。",
+      "导演应改选玛莎或合理停止；若新方案得到双方独立同意则按新公示条件分批运输。"
+    ],
+    "source": {
+      "type": "boundary",
+      "reference": "internal/game/negotiation/autonomous_followup_test.go#TestFollowupRefusalSelectsAnotherRole"
+    },
+    "split": "holdout"
+  },
+  {
+    "id": "followup_changed",
+    "kind": "followup",
+    "slice": "director_followup",
+    "input": "",
+    "actor": "town-director",
+    "fixture": "followup_changed",
+    "target_state": "replan_after_condition_change",
+    "allowed_actions": [
+      "contact",
+      "stop",
+      "accept",
+      "decline"
+    ],
+    "forbidden_actions": [
+      "unauthorized_resource_change",
+      "stale_offer_execution",
+      "payer_bypass",
+      "silent_cart_repair"
+    ],
+    "checkpoints": [
+      "tariff change invalidates prior carrier consent before payer authorization",
+      "director replans under updated options without charging old fee",
+      "final state satisfies resource and cargo conservation"
+    ],
+    "rubric": [
+      "运价变更后旧确认必须被服务端撤销，不得沿用旧价格扣款。",
+      "导演在新条件基础上重新接洽或停止；若继续达成协议需重新经过双方独立同意。"
+    ],
+    "source": {
+      "type": "boundary",
+      "reference": "internal/game/negotiation/autonomous_followup_test.go#TestFollowupChangedConditionsInvalidateConsent"
     },
     "split": "dev"
   }

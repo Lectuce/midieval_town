@@ -48,7 +48,7 @@ func run() -> void:
 	var completed: Dictionary = {}
 	for sample in snapshots:
 		# Each file is an independent temporary world; reset its local session cache.
-		if sample.label in ["discussing", "pending", "blocked"]:
+		if sample.label in ["discussing", "pending", "blocked", "followup"]:
 			controls._session.clear()
 			controls._last_proposal_stamp = ""
 			panel.show_cards([])
@@ -57,6 +57,9 @@ func run() -> void:
 		view._show_session(session)
 		check(not controls._status.text.contains("town-director"), "Internal actor ID was displayed")
 		check(panel._details.text.contains(Presentation.method_name(session.proposal)), "Missing method name")
+		if sample.label == "followup":
+			check(view._status.text.contains("后续运输"), "Missing followup status")
+			check(view._text.text.contains("后续运输委托") and view._text.text.contains("奥托") and not view._text.text.contains("porter"), "Followup transcript did not localize carrier")
 		if sample.label == "answer":
 			check(view._text.text.contains("回应：你最晚什么时候需要用车"), "Answer lost its question")
 		if sample.label == "counteroffer":

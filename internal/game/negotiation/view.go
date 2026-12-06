@@ -3,6 +3,7 @@ package negotiation
 import (
 	"context"
 	"cybertown/internal/game/repair"
+	"cybertown/internal/game/transport"
 	"database/sql"
 )
 
@@ -13,6 +14,7 @@ type MeetingParticipantView struct {
 }
 
 type MeetingView struct {
+	Followup          *transport.Followup      `json:"followup,omitempty"`
 	ID                string                   `json:"id"`
 	Status            string                   `json:"status"`
 	InitialProposalID string                   `json:"initial_proposal_id"`
@@ -126,6 +128,10 @@ func GetMeetingView(
 	}
 
 	view.Execution, err = repairExecutionViewTx(ctx, tx, worldID, negotiationID)
+	if err != nil {
+		return MeetingView{}, err
+	}
+	view.Followup, err = transport.ReadFollowup(ctx, tx, worldID, negotiationID)
 	if err != nil {
 		return MeetingView{}, err
 	}

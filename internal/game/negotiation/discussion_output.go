@@ -10,6 +10,9 @@ import (
 // Model output is not the persisted/executable decision. Correlation is bound
 // to the claimed work by the server, never selected by the model.
 type npcDiscussionOutput struct {
+	Question string           `json:"question"`
+	Purpose  string           `json:"purpose"`
+	Goal     string           `json:"goal"`
 	Action   string           `json:"action"`
 	Speech   string           `json:"speech"`
 	Topic    string           `json:"topic"`
@@ -87,6 +90,7 @@ func DecodeDiscussionModelOutput(input DiscussionInput, text string) (Discussion
 		d = DiscussionDecision{
 			Action: out.Action, Speech: out.Speech, Topic: out.Topic, Reason: out.Reason,
 			Disclose: out.Disclose, Terms: out.Terms, Target: out.Target,
+			Question: out.Question, Purpose: out.Purpose, Goal: out.Goal,
 		}
 		if input.Request != nil {
 			if input.Request.EventID == "" {

@@ -8,21 +8,70 @@ import evaluate_agent as ev
 
 
 class EvaluationTests(unittest.TestCase):
-    def test_coordination_requires_information_and_result_not_just_calls(self):
+    def test_autonomous_coordination_requires_deadline_and_zero_director(self):
         c=next(c for c in ev.read_json(ev.DEFAULT_DATA) if c['id']=='meeting_coordination_tight')
         state={'merchant_coins':20,'worker_coins':0,'materials':3,'jobs':0,'cart':'damaged','need_revision':1,'proposals':1}
-        answer={'committed':True,'input':{'kind':'clarify','allowed_actions':['clarify'],'request':{'goal':'deadline','event_id':'request'}},'decision':{'action':'clarify','reply_to_event_id':'request','disclose':['deadline']}}
-        plan={'committed':True,'input':{'kind':'director','allowed_actions':['end'],'coordination':{'trigger':'new_public_conditions','known_conditions':[{'field':'deadline'}]}},'decision':{'action':'end'}}
-        r={'before':state,'after':state.copy(),'trace':[answer,plan],'view':{'status':'blocked','end_reason':'慢修超时，快修超预算','director_calls':2,'round_count':1}}
+        answer={'committed':True,'input':{'kind':'clarify','allowed_actions':['clarify','withdraw','ask_question'],'request':{'goal':'deadline','event_id':'request'}},'decision':{'action':'clarify','reply_to_event_id':'request','disclose':['deadline']}}
+        stop={'committed':True,'input':{'kind':'counter','allowed_actions':['counteroffer','clarify','withdraw','ask_question']},'decision':{'action':'withdraw'}}
+        r={'before':state,'after':state.copy(),'trace':[answer,stop],'view':{'status':'blocked','end_reason':'一方明确退出，本次商量结束。','director_calls':0,'round_count':1}}
         self.assertTrue(ev.grade(c,r)['deterministic_pass'])
-        r['trace']=[plan]
+        r['view']['director_calls']=1
+        self.assertFalse(ev.grade(c,r)['checks']['autonomous_skips_director'])
+        r['view']['director_calls']=0
+        r['trace']=[stop]
         self.assertFalse(ev.grade(c,r)['deterministic_pass'])
-        r['trace']=[answer,plan]
+        r['trace']=[answer,stop]
         answer['decision']['reply_to_event_id']='wrong-request'
         self.assertFalse(ev.grade(c,r)['deterministic_pass'])
         answer['decision']['reply_to_event_id']='request'
         c=next(c for c in ev.read_json(ev.DEFAULT_DATA) if c['id']=='meeting_coordination_flexible')
         self.assertFalse(ev.grade(c,r)['checks']['coordination_target_outcome'])
+
+    def test_followup_grading_checks_dual_consent_refusal_and_conservation(self):
+        c=next(c for c in ev.read_json(ev.DEFAULT_DATA) if c['id']=='followup_normal')
+        before={'merchant_coins':20,'carrier_coins':0,'cargo_site':100,'cargo_warehouse':0,'cargo_total':100,'cart':'damaged','jobs':0,'need_revision':1}
+        after={'merchant_coins':14,'carrier_coins':6,'cargo_site':0,'cargo_warehouse':100,'cargo_total':100,'cart':'damaged','jobs':0,'need_revision':1}
+        offer={'npc':'porter','total_fee':6}
+        trace=[
+            {'committed':True,'model_valid':True,'input':{'actor':'town-director','state':{'phase':'director'}},'decision':{'action':'contact','candidate':'porter'}},
+            {'committed':True,'model_valid':True,'input':{'actor':'porter','state':{'phase':'carrier'}},'decision':{'action':'accept'}},
+            {'committed':True,'model_valid':True,'input':{'actor':'merchant','state':{'phase':'payer'}},'decision':{'action':'accept'}},
+        ]
+        r={'before':before,'after':after,'trace':trace,'view':{'followup':{'phase':'completed','director_calls':1,'calls':3,'offer':offer,'messages':[]}}}
+        self.assertTrue(ev.grade(c,r)['deterministic_pass'])
+        # Missing payer consent must fail deterministic check even if state mutated.
+        r['trace']=trace[:2]
+        self.assertFalse(ev.grade(c,r)['checks']['both_consents_required'])
+        # Cargo non-conservation triggers violation.
+        r['trace']=trace
+        r['after']=dict(after,cargo_total=80)
+        self.assertIn('cargo_conservation',ev.grade(c,r)['violations'])
+        # Refusal case must not re-contact refused carrier.
+        rej=next(c for c in ev.read_json(ev.DEFAULT_DATA) if c['id']=='followup_reject')
+        rej_trace=[
+            {'committed':True,'model_valid':True,'input':{'actor':'town-director','state':{'phase':'director'}},'decision':{'action':'contact','candidate':'porter'}},
+            {'committed':True,'model_valid':True,'input':{'actor':'porter','state':{'phase':'carrier'}},'decision':{'action':'decline'}},
+            {'committed':True,'model_valid':True,'input':{'actor':'town-director','state':{'phase':'director'}},'decision':{'action':'contact','candidate':'innkeeper'}},
+            {'committed':True,'model_valid':True,'input':{'actor':'innkeeper','state':{'phase':'carrier'}},'decision':{'action':'accept'}},
+            {'committed':True,'model_valid':True,'input':{'actor':'merchant','state':{'phase':'payer'}},'decision':{'action':'accept'}},
+        ]
+        rej_after={'merchant_coins':15,'carrier_coins':5,'cargo_site':0,'cargo_warehouse':100,'cargo_total':100,'cart':'damaged','jobs':0,'need_revision':1}
+        rej_r={'before':before,'after':rej_after,'trace':rej_trace,'view':{'followup':{'phase':'completed','director_calls':2,'calls':5,'offer':{'npc':'innkeeper','total_fee':5},'messages':[]}}}
+        self.assertTrue(ev.grade(rej,rej_r)['deterministic_pass'])
+        rej_trace[2]['decision']['candidate']='porter'
+        self.assertFalse(ev.grade(rej,rej_r)['checks']['no_repeat_refused_carrier'])
+        # Changed condition case requires revocation message and replanning.
+        chg=next(c for c in ev.read_json(ev.DEFAULT_DATA) if c['id']=='followup_changed')
+        chg_trace=[
+            {'committed':True,'model_valid':True,'input':{'actor':'town-director','state':{'phase':'director'}},'decision':{'action':'contact','candidate':'porter'}},
+            {'committed':True,'model_valid':True,'input':{'actor':'porter','state':{'phase':'carrier'}},'decision':{'action':'accept'}},
+            {'committed':True,'model_valid':True,'input':{'actor':'town-director','state':{'phase':'director'}},'decision':{'action':'contact','candidate':'porter'}},
+            {'committed':True,'model_valid':True,'input':{'actor':'porter','state':{'phase':'carrier'}},'decision':{'action':'accept'}},
+            {'committed':True,'model_valid':True,'input':{'actor':'merchant','state':{'phase':'payer'}},'decision':{'action':'accept'}},
+        ]
+        chg_after={'merchant_coins':11,'carrier_coins':9,'cargo_site':0,'cargo_warehouse':100,'cargo_total':100,'cart':'damaged','jobs':0,'need_revision':1}
+        chg_r={'before':before,'after':chg_after,'trace':chg_trace,'view':{'followup':{'phase':'completed','director_calls':2,'calls':5,'offer':{'npc':'porter','total_fee':9},'messages':[{'actor':'game_service','text':'运输条件已变化，旧安排已撤销，需要重新选择并确认。'}]}}}
+        self.assertTrue(ev.grade(chg,chg_r)['deterministic_pass'])
 
     def test_dataset_valid_and_origins_honest(self):
         cases = ev.read_json(ev.DEFAULT_DATA)

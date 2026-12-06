@@ -212,6 +212,11 @@ func _show_session(session: Dictionary) -> void:
 			Presentation.method_name(proposal), int(proposal.get("price_coins", 0)),
 			int(proposal.get("material_count", 0)), int(proposal.get("duration_minutes", 0))]
 	var content: String = Presentation.transcript(session.get("messages", []))
+	var followup = session.get("followup")
+	if followup is Dictionary:
+		content += "\n\n—— 后续运输委托（远程接洽）——"
+		for message in followup.get("messages", []):
+			content += "\n\n" + Presentation.actor_name(str(message.get("actor", ""))) + "：\n" + str(message.get("text", ""))
 
 	if content.is_empty():
 		if state in ["inviting", "travelling"]:

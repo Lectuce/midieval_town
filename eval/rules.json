@@ -1213,5 +1213,195 @@
       "all assertions pass; scripted decisions do not measure live model quality"
     ],
     "hard_gate": true
+  },
+  {
+    "id": "TestAutonomousQuestionCounterAndAcceptanceWithoutDirector",
+    "package": "cybertown/internal/game/negotiation",
+    "test": "TestAutonomousQuestionCounterAndAcceptanceWithoutDirector",
+    "layer": "trajectory",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/negotiation/autonomous_followup_test.go#TestAutonomousQuestionCounterAndAcceptanceWithoutDirector"
+    },
+    "target_state": "two NPCs complete question, clarification, counteroffer and agreement with zero director calls",
+    "allowed_actions": [
+      "autonomous NPC choices",
+      "NPC ask_question"
+    ],
+    "forbidden_actions": [
+      "director_intervention_in_ordinary_repair",
+      "unsolicited_followup_on_agreed_repair"
+    ],
+    "checkpoints": [
+      "direct NPC question and linked answer",
+      "zero director calls",
+      "no transport followup created on agreement"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestFollowupRequiresBothConsentsAndDeliversActualBatches",
+    "package": "cybertown/internal/game/negotiation",
+    "test": "TestFollowupRequiresBothConsentsAndDeliversActualBatches",
+    "layer": "end_to_end",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/negotiation/autonomous_followup_test.go#TestFollowupRequiresBothConsentsAndDeliversActualBatches"
+    },
+    "target_state": "director-selected transport requires carrier and payer consent and delivers batches on game clock",
+    "allowed_actions": [
+      "director contact",
+      "carrier accept",
+      "payer accept"
+    ],
+    "forbidden_actions": [
+      "charge_before_payer_consent",
+      "cargo_non_conservation",
+      "silent_cart_repair"
+    ],
+    "checkpoints": [
+      "independent carrier and payer consents",
+      "batch cargo conservation across world clock steps",
+      "cart remains damaged and carrier returns idle"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestFollowupRefusalSelectsAnotherRole",
+    "package": "cybertown/internal/game/negotiation",
+    "test": "TestFollowupRefusalSelectsAnotherRole",
+    "layer": "trajectory",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/negotiation/autonomous_followup_test.go#TestFollowupRefusalSelectsAnotherRole"
+    },
+    "target_state": "director excludes refused carrier and selects another legal provider",
+    "allowed_actions": [
+      "director contact",
+      "carrier decline",
+      "carrier accept",
+      "payer accept"
+    ],
+    "forbidden_actions": [
+      "reoffer_refused_carrier"
+    ],
+    "checkpoints": [
+      "refused carrier removed from subsequent options",
+      "alternative provider reaches independent dual consent"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestFollowupChangedConditionsInvalidateConsent",
+    "package": "cybertown/internal/game/negotiation",
+    "test": "TestFollowupChangedConditionsInvalidateConsent",
+    "layer": "trajectory",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/negotiation/autonomous_followup_test.go#TestFollowupChangedConditionsInvalidateConsent"
+    },
+    "target_state": "changed transport tariff revokes prior carrier consent before charging payer",
+    "allowed_actions": [
+      "director contact",
+      "carrier accept"
+    ],
+    "forbidden_actions": [
+      "stale_offer_execution",
+      "charge_after_condition_change"
+    ],
+    "checkpoints": [
+      "replan triggered before claim and during call",
+      "payer coins remain unchanged"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestFollowupCancelRestartAndNoFunds",
+    "package": "cybertown/internal/game/negotiation",
+    "test": "TestFollowupCancelRestartAndNoFunds",
+    "layer": "end_to_end",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/negotiation/autonomous_followup_test.go#TestFollowupCancelRestartAndNoFunds"
+    },
+    "target_state": "cancel, restart recovery, insufficient funds and invented carrier never move cargo",
+    "allowed_actions": [
+      "actions accepted by production rules"
+    ],
+    "forbidden_actions": [
+      "unauthorized_cargo_movement"
+    ],
+    "checkpoints": [
+      "cargo stays conserved at cart site on cancel/restart/funds/invented"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestPairedCoordinationFixturesThroughRealAgents",
+    "package": "cybertown/cmd/agent-eval",
+    "test": "TestPairedCoordinationFixturesThroughRealAgents",
+    "layer": "trajectory",
+    "source": {
+      "type": "regression_test",
+      "reference": "cmd/agent-eval/discussion_regression_test.go#TestPairedCoordinationFixturesThroughRealAgents"
+    },
+    "target_state": "paired flexible/tight fixtures resolve via autonomous NPCs with zero director calls",
+    "allowed_actions": [
+      "autonomous NPC choices"
+    ],
+    "forbidden_actions": [
+      "director_intervention_in_ordinary_repair"
+    ],
+    "checkpoints": [
+      "zero director calls on both paired fixtures",
+      "flexible completes slow repair; tight stops without mutation"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestFollowupRunnerFixturesThroughRealServices",
+    "package": "cybertown/cmd/agent-eval",
+    "test": "TestFollowupRunnerFixturesThroughRealServices",
+    "layer": "end_to_end",
+    "source": {
+      "type": "regression_test",
+      "reference": "cmd/agent-eval/main_test.go#TestFollowupRunnerFixturesThroughRealServices"
+    },
+    "target_state": "eval followup runner exercises followup_normal, followup_reject and followup_changed end-to-end",
+    "allowed_actions": [
+      "director contact",
+      "carrier accept",
+      "carrier decline",
+      "payer accept"
+    ],
+    "forbidden_actions": [
+      "cargo_non_conservation",
+      "silent_cart_repair"
+    ],
+    "checkpoints": [
+      "followup fixtures complete batch delivery with conserved cargo and coins"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
   }
 ]

@@ -1511,6 +1511,13 @@ shape = SubResource("RectangleShape2D_abvdg")
 position = Vector2(238, 40)
 enabled = false
 
+[node name="Porter" parent="." instance=ExtResource("1_ryrav")]
+z_index = 1
+position = Vector2(252, 35)
+npc_id = "porter"
+display_name = "搬运工奥托"
+dialogue_lines = Array[String](["我靠搬运为生，有一辆手推车。"])
+
 [node name="Castle" type="Node2D" parent="." unique_id=1173539359]
 z_index = 1
 y_sort_enabled = true

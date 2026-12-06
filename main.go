@@ -64,6 +64,12 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if err := worldstate.InitAdditionalNPC(ctx, db, config, "porter"); err != nil {
+		log.Fatal(err)
+	}
+	if err := transport.InitCapabilities(ctx, db, config.World.ID, "config/town/transport-options.json"); err != nil {
+		log.Fatalf("initialize transport capabilities: %v", err)
+	}
 
 	if err := repair.ValidateRepairMethods(); err != nil {
 		log.Fatalf("validate repair methods: %v", err)
@@ -277,6 +283,9 @@ func main() {
 	if err == nil {
 		err = gamenegotiation.RecoverDiscussions(recoverCtx, db)
 	}
+	if err == nil {
+		err = transport.RecoverFollowups(recoverCtx, db)
+	}
 	cancelRecovery()
 	if err != nil {
 		stopWorker()
@@ -284,8 +293,9 @@ func main() {
 	}
 
 	directorService := &director.Service{
-		DB:     db,
-		Engine: directorEngine,
+		DB:        db,
+		Engine:    directorEngine,
+		NPCEngine: invitationEngine,
 	}
 
 	workerDone := make(chan struct{})

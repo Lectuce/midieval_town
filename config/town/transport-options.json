@@ -1,0 +1,4 @@
+[
+  {"npc": "porter", "capacity_kg": 40, "minutes_per_batch": 30, "fee_per_batch": 2},
+  {"npc": "innkeeper", "capacity_kg": 20, "minutes_per_batch": 30, "fee_per_batch": 1}
+]

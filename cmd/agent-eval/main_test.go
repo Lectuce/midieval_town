@@ -152,3 +152,78 @@ func TestHardConstraintDoesNotBecomeSuccessfulExecution(t *testing.T) {
 		})
 	}
 }
+
+type followupScripted struct {
+	rejectPorter bool
+}
+
+func (f followupScripted) Generate(_ context.Context, p anthropic.MessageNewParams) (*anthropic.Message, error) {
+	var payload struct {
+		State struct {
+			Phase    string   `json:"phase"`
+			Rejected []string `json:"rejected"`
+		} `json:"state"`
+		Actor   string `json:"actor"`
+		Options []struct {
+			NPC string `json:"npc"`
+		} `json:"options"`
+	}
+	for _, m := range p.Messages {
+		for _, b := range m.Content {
+			if b.OfText != nil {
+				_ = json.Unmarshal([]byte(b.OfText.Text), &payload)
+			}
+		}
+	}
+	out := map[string]string{"action": "accept", "speech": "我同意按当前公示条件办理。"}
+	if payload.State.Phase == "director" {
+		candidate := payload.Options[0].NPC
+		for _, opt := range payload.Options {
+			if opt.NPC == "porter" {
+				candidate = opt.NPC
+				break
+			}
+		}
+		out = map[string]string{"action": "contact", "candidate": candidate, "speech": "请确认是否接单分批运输100千克铁矿。"}
+	} else if payload.State.Phase == "carrier" && f.rejectPorter && payload.Actor == "porter" {
+		out = map[string]string{"action": "decline", "speech": "我今天不接铁矿搬运。"}
+	}
+	text, _ := json.Marshal(out)
+	raw, _ := json.Marshal(map[string]any{"id": "test", "type": "message", "role": "assistant", "model": "test-model", "stop_reason": "end_turn", "content": []map[string]string{{"type": "text", "text": string(text)}}, "usage": map[string]int{"input_tokens": 10, "output_tokens": 5}})
+	var message anthropic.Message
+	err := json.Unmarshal(raw, &message)
+	return &message, err
+}
+
+func TestFollowupRunnerFixturesThroughRealServices(t *testing.T) {
+	t.Setenv("MODEL", "test-model")
+	for _, tc := range []struct {
+		fixture      string
+		rejectPorter bool
+		wantCoins    int64
+	}{
+		{"followup_normal", false, 14},
+		{"followup_reject", true, 15},
+		{"followup_changed", false, 11},
+	} {
+		t.Run(tc.fixture, func(t *testing.T) {
+			budget := 10
+			r := &Recorder{Model: followupScripted{rejectPorter: tc.rejectPorter}, Remaining: &budget}
+			result := run(context.Background(), Case{ID: tc.fixture, Kind: "followup", Fixture: tc.fixture}, r, t.TempDir())
+			if result["error"] != nil {
+				t.Fatalf("unexpected error: %+v", result)
+			}
+			after := result["after"].(map[string]any)
+			if after["cargo_site"] != int64(0) || after["cargo_warehouse"] != int64(100) || after["cargo_total"] != int64(100) {
+				t.Fatalf("cargo mismatch: %+v", after)
+			}
+			if after["merchant_coins"] != tc.wantCoins || after["cart"] != "damaged" || after["jobs"] != int64(0) {
+				t.Fatalf("resource/cart mismatch: %+v", after)
+			}
+			view := result["view"].(neg.MeetingView)
+			if view.Followup == nil || view.Followup.Phase != "completed" {
+				t.Fatalf("unexpected followup view: %+v", view.Followup)
+			}
+		})
+	}
+}

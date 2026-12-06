@@ -179,7 +179,7 @@ func fixture(path string, c Case) (*sql.DB, error) {
 		}
 	}
 	switch c.Fixture {
-	case "normal", "dispute":
+	case "normal", "dispute", "legacy_normal", "followup_normal", "followup_reject", "followup_changed":
 	case "tight":
 		_, err = db.Exec("UPDATE repair_needs SET needed_by='1348-05-01T08:30:00Z',deadline_kind='hard'")
 	case "budget":
@@ -208,6 +208,16 @@ func fixture(path string, c Case) (*sql.DB, error) {
 		if err = neg.EnsureDiscussionStarted(ctx, db, "w", "n"); err != nil {
 			return fail(err)
 		}
+		if c.Kind == "director" || c.Fixture == "legacy_normal" {
+			if _, err = db.Exec(`UPDATE negotiation_discussion_data SET payload_json='{}' WHERE kind='opening'`); err != nil {
+				return fail(err)
+			}
+		}
+		if c.Kind == "followup" {
+			if err = seedFollowupFixture(ctx, db, town, c); err != nil {
+				return fail(err)
+			}
+		}
 		if c.Fixture == "coordination_flexible" || c.Fixture == "coordination_tight" {
 			// Designed boundary fixture, not model-generated history. Both worlds
 			// have identical public facts until the payer discloses the deadline.
@@ -223,7 +233,7 @@ func fixture(path string, c Case) (*sql.DB, error) {
 			if e != nil {
 				return fail(e)
 			}
-			e = neg.FinishDiscussion(ctx, db, w, neg.DiscussionDecision{Action: "clarify", Speech: "更换部件至少4枚、需要60分钟；修整旧件可3枚，但需要120分钟。用车时间还没说明。", Topic: "duration", Reason: "低价修法需要更多时间", Disclose: []string{"method:replace_parts", "method:reuse_parts"}, ReplyToEventID: w.Input.Request.EventID})
+			e = neg.FinishDiscussion(ctx, db, w, neg.DiscussionDecision{Action: "ask_question", Target: "merchant", Goal: neg.GoalDeadline, Question: "便宜的修法需要120分钟，你最晚什么时候要用车？", Speech: "便宜的修法需要120分钟，你最晚什么时候要用车？", Topic: "duration", Reason: "低价修法需要更多时间", Purpose: "确认是否能采用慢修", ReplyToEventID: w.Input.Request.EventID})
 			if e != nil {
 				return fail(e)
 			}
@@ -244,13 +254,17 @@ func fixture(path string, c Case) (*sql.DB, error) {
 func snapshot(db *sql.DB) map[string]any {
 	out := map[string]any{}
 	queries := map[string]string{
-		"merchant_coins": "SELECT quantity FROM npc_inventory WHERE npc_id='merchant' AND item_id='coin'",
-		"worker_coins":   "SELECT quantity FROM npc_inventory WHERE npc_id='blacksmith' AND item_id='coin'",
-		"materials":      "SELECT quantity FROM npc_inventory WHERE npc_id='blacksmith' AND item_id='repair_material'",
-		"jobs":           "SELECT COUNT(*) FROM repair_jobs",
-		"proposals":      "SELECT COUNT(*) FROM repair_proposals",
-		"cart":           "SELECT repair_status FROM carts WHERE id='abandoned_cart'",
-		"need_revision":  "SELECT revision FROM repair_needs",
+		"merchant_coins":  "SELECT quantity FROM npc_inventory WHERE npc_id='merchant' AND item_id='coin'",
+		"worker_coins":    "SELECT quantity FROM npc_inventory WHERE npc_id='blacksmith' AND item_id='coin'",
+		"materials":       "SELECT quantity FROM npc_inventory WHERE npc_id='blacksmith' AND item_id='repair_material'",
+		"jobs":            "SELECT COUNT(*) FROM repair_jobs",
+		"proposals":       "SELECT COUNT(*) FROM repair_proposals",
+		"cart":            "SELECT repair_status FROM carts WHERE id='abandoned_cart'",
+		"need_revision":   "SELECT revision FROM repair_needs",
+		"cargo_site":      "SELECT COALESCE(SUM(quantity_kg),0) FROM cargo_stocks WHERE location_id='abandoned_cart_site'",
+		"cargo_warehouse": "SELECT COALESCE(SUM(quantity_kg),0) FROM cargo_stocks WHERE location_id='merchant_warehouse'",
+		"cargo_total":     "SELECT COALESCE(SUM(quantity_kg),0) FROM cargo_stocks",
+		"carrier_coins":   "SELECT COALESCE(SUM(quantity),0) FROM npc_inventory WHERE npc_id IN ('porter','innkeeper') AND item_id='coin'",
 	}
 	for key, q := range queries {
 		var v any
@@ -265,7 +279,7 @@ func snapshot(db *sql.DB) map[string]any {
 func run(ctx context.Context, c Case, r *Recorder, dir string) map[string]any {
 	result := map[string]any{"case_id": c.ID, "kind": c.Kind, "error": nil, "first_text_ms": nil}
 	if c.Fixture == "coordination_flexible" || c.Fixture == "coordination_tight" {
-		result["fixture_setup"] = "scripted price dispute and worker method disclosure; live calls start at director coordination"
+		result["fixture_setup"] = "scripted price dispute and NPC deadline question; live calls start with payer response; no director in repair dialogue"
 	}
 	db, err := fixture(filepath.Join(dir, "game.db"), c)
 	if err != nil {
@@ -330,7 +344,11 @@ func run(ctx context.Context, c Case, r *Recorder, dir string) map[string]any {
 		return result
 	}
 	a := &npc.Agent{Engine: ne}
-	d := &director.Service{DB: db, Engine: de}
+	d := &director.Service{DB: db, Engine: de, NPCEngine: ne}
+	if c.Kind == "followup" {
+		runFollowup(ctx, db, c, r, d, result)
+		return result
+	}
 	trace := []map[string]any{}
 	for step := 0; step < neg.MaxDiscussionCalls+2; step++ {
 		view, x := neg.GetMeetingView(ctx, db, "w", "player", "n")
@@ -343,6 +361,9 @@ func run(ctx context.Context, c Case, r *Recorder, dir string) map[string]any {
 			break
 		}
 		w, x := neg.ClaimDiscussion(ctx, db)
+		if errors.Is(x, sql.ErrNoRows) {
+			break
+		}
 		if x != nil {
 			err = x
 			break

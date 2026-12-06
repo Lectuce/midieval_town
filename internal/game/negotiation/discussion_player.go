@@ -2,6 +2,7 @@ package negotiation
 
 import (
 	"context"
+	"cybertown/internal/game/transport"
 	"database/sql"
 	"errors"
 	"strings"
@@ -119,6 +120,9 @@ func CancelDiscussion(
 	}
 	if n.Status == "agreed" {
 		return ErrDiscussionState
+	}
+	if err := transport.CancelFollowupTx(ctx, tx, worldID, negotiationID); err != nil {
+		return err
 	}
 
 	if err := endDiscussionTx(

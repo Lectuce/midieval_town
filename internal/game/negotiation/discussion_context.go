@@ -11,6 +11,7 @@ import (
 
 // Request identity is bound by GameService, never chosen by the model.
 type DiscussionRequest struct {
+	RequestedBy        string `json:"requested_by,omitempty"`
 	Kind               string `json:"kind"`
 	Goal               string `json:"goal"`
 	InformationVersion string `json:"information_version"`

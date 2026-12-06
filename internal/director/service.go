@@ -16,8 +16,9 @@ import (
 )
 
 type Service struct {
-	DB     *sql.DB
-	Engine *engine.Engine
+	DB        *sql.DB
+	Engine    *engine.Engine
+	NPCEngine *engine.Engine
 }
 
 type Plan struct {
@@ -60,6 +61,9 @@ func (s *Service) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if err := s.ProcessFollowup(ctx); err != nil && !errors.Is(err, sql.ErrNoRows) && !errors.Is(err, context.Canceled) {
+				log.Printf("transport followup failed: %v", err)
+			}
 			if err := s.processOne(ctx); err != nil &&
 				!errors.Is(err, sql.ErrNoRows) &&
 				!errors.Is(err, context.Canceled) {
@@ -138,57 +142,11 @@ func (s *Service) processOne(ctx context.Context) (resultErr error) {
 		return err
 	}
 
-	input, err := json.Marshal(struct {
-		Event    repair.RepairCoordinationEvent `json:"event"`
-		Proposal repair.RepairProposal          `json:"proposal"`
-	}{
-		Event:    event,
-		Proposal: proposal,
-	})
-	if err != nil {
-		return err
-	}
-
-	result, err := s.Engine.RunTurn(ctx, engine.TurnRequest{
-		Scope: engine.Scope{
-			WorldID:   event.WorldID,
-			AgentKind: "director",
-			AgentID:   "town-director",
-			PlayerID:  event.PlayerID,
-			SessionID: event.ID,
-			TurnID:    event.ID,
-		},
-		SystemPrompt: systemPrompt,
-		Input:        string(input),
-		ToolSet:      "director",
-		ValidateText: func(text string) error { _, err := decodePlan(text); return err },
-	})
-	if err != nil {
-		return err
-	}
-
-	plan, err := decodePlan(result.Text)
-	if err != nil {
-		return err
-	}
-
-	status, err := repair.FinishRepairCoordination(
-		ctx, s.DB, event, plan.Action, plan.Reason,
-	)
-	if err != nil {
-		return err
-	}
-
-	log.Printf(
-		"director event=%s proposal=%s action=%s status=%s reason=%q",
-		event.ID,
-		event.ProposalID,
-		plan.Action,
-		status,
-		plan.Reason,
-	)
-
-	return nil
+	// Delivering an already-recorded request has no planning choice. Ordinary
+	// repair coordination is deterministic and consumes no director model turn.
+	_, err = repair.FinishRepairCoordination(ctx, s.DB, event,
+		"deliver_revision_request", "将付款方已经提出的修改请求直接送达维修者。")
+	return err
 }
 
 func decodePlan(text string) (Plan, error) {

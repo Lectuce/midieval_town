@@ -89,7 +89,7 @@ func TestRecordedMiniFailuresContinueThroughDeliveredQuestionAndNPCReply(t *test
 	})
 	budget := 10
 	r := &Recorder{Model: model, Remaining: &budget}
-	result := run(context.Background(), Case{ID: "recorded-mini", Kind: "negotiation", Fixture: "normal"}, r, t.TempDir())
+	result := run(context.Background(), Case{ID: "recorded-mini", Kind: "negotiation", Fixture: "legacy_normal"}, r, t.TempDir())
 	if result["error"] != nil {
 		t.Fatal(result)
 	}
@@ -152,31 +152,15 @@ func TestPairedCoordinationFixturesThroughRealAgents(t *testing.T) {
 				d := neg.DiscussionDecision{}
 				switch input.Kind {
 				case neg.DiscussionDirector:
-					if input.Self != nil || len(input.AvailableMethods) != 0 {
-						t.Fatal("private context leaked")
-					}
-					d = neg.DiscussionDecision{Action: "ask_clarification", Target: "merchant", Topic: "duration", Goal: neg.GoalDeadline, Question: "最晚什么时候需要用车？", Purpose: "确定慢修能否满足用车时间", Reason: "低价修法需要120分钟，期限还未公开", SourceEventID: input.SourceEventID, EvidenceEventIDs: []string{input.SourceEventID}}
-					for _, c := range input.Coordination.KnownConditions {
-						if c.Field != "deadline" {
-							continue
-						}
-						var deadline struct {
-							NeededBy string `json:"needed_by"`
-						}
-						if err := json.Unmarshal(c.Value, &deadline); err != nil {
-							t.Fatal(err)
-						}
-						if deadline.NeededBy == "1348-05-01T09:30:00Z" {
-							d = neg.DiscussionDecision{Action: "end", Reason: "慢修赶不上期限，快修超出预算。", SourceEventID: input.SourceEventID, EvidenceEventIDs: []string{input.SourceEventID}}
-						} else {
-							d.Action, d.Target, d.Topic, d.Goal = "request_counteroffer", "blacksmith", "price", neg.GoalRevisedTerms
-							d.Question, d.Purpose, d.Reason = "根据中午期限和3枚预算，是否愿意用修整旧件方案报价？", "验证双方能否接受慢修的费用与时间", "新公开期限允许120分钟的修法"
-						}
-					}
+					t.Fatal("ordinary repair must not invoke director")
 				case neg.DiscussionClarify:
 					d = neg.DiscussionDecision{Action: "clarify", Speech: "按我的用车期限办。", Topic: "duration", Reason: "说明用车时间", Disclose: []string{"deadline"}}
 				case neg.DiscussionCounter:
-					d = neg.DiscussionDecision{Action: "counteroffer", Speech: "你同意的话，3枚、120分钟修整旧件。", Terms: &neg.DiscussionTerms{MethodID: repair.MethodReuseParts, MethodRevision: 1, NeedRevision: 1, PriceCoins: 3, MaterialCount: 2, DurationMinutes: 120}}
+					if fixtureName == "coordination_tight" {
+						d = neg.DiscussionDecision{Action: "withdraw", Speech: "快修超出预算，慢修赶不上期限，这次修不了。"}
+					} else {
+						d = neg.DiscussionDecision{Action: "counteroffer", Speech: "你同意的话，3枚、120分钟修整旧件。", Terms: &neg.DiscussionTerms{MethodID: repair.MethodReuseParts, MethodRevision: 1, NeedRevision: 1, PriceCoins: 3, MaterialCount: 2, DurationMinutes: 120}}
+					}
 				case neg.DiscussionReview:
 					d = neg.DiscussionDecision{Action: "accept_proposal", Speech: "同意这个方案。"}
 				default:
@@ -192,14 +176,14 @@ func TestPairedCoordinationFixturesThroughRealAgents(t *testing.T) {
 				t.Fatal(result)
 			}
 			v := result["view"].(neg.MeetingView)
-			if v.DirectorCalls != 2 || result["fixture_setup"] == nil {
+			if v.DirectorCalls != 0 || result["fixture_setup"] == nil {
 				t.Fatal("missing causal evidence", result)
 			}
 			if fixtureName == "coordination_flexible" {
-				if v.Execution == nil || v.Execution.Status != "completed" || len(r.Calls) != 5 {
+				if v.Execution == nil || v.Execution.Status != "completed" || len(r.Calls) != 3 {
 					t.Fatal("repair chain incomplete", result)
 				}
-			} else if v.Status != neg.NegotiationStatusBlocked || len(r.Calls) != 3 || !reflect.DeepEqual(result["before"], result["after"]) {
+			} else if v.Status != neg.NegotiationStatusBlocked || len(r.Calls) != 2 || !reflect.DeepEqual(result["before"], result["after"]) {
 				t.Fatal("incompatible constraints did not stop safely", result)
 			}
 		})

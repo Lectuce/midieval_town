@@ -606,7 +606,7 @@ func OpenDatabase(ctx context.Context, path string) (*sql.DB, error) {
 		return nil, fmt.Errorf("begin schema transaction: %w", err)
 	}
 
-	if _, err := tx.ExecContext(ctx, schemaSQL); err != nil {
+	if _, err := tx.ExecContext(ctx, schemaSQL+followupSchema); err != nil {
 		tx.Rollback()
 		db.Close()
 		return nil, fmt.Errorf("create game tables: %w", err)
