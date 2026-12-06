@@ -57,7 +57,11 @@ func runMemory(ctx context.Context, db *sql.DB, c Case) map[string]any {
 	}
 	out["indexed"] = indexed
 	if indexed != len(corpus) {
-		out["error"] = "index incomplete; do not score fallback as semantic recall"
+		msg := "index incomplete; do not score fallback as semantic recall"
+		if s.LastIndexError != "" {
+			msg += " (" + s.LastIndexError + ")"
+		}
+		out["error"] = msg
 		return out
 	}
 	start := time.Now()

@@ -51,7 +51,7 @@ func (e *Engine) RunTurn(ctx context.Context, req TurnRequest) (TurnResult, erro
 		if !ok {
 			return TurnResult{}, fmt.Errorf("no tools in set %v", req.ToolSet)
 		}
-		tools := toolParams
+		allowedSet, tools := filterAllowedTools(toolParams, req.AllowedTools)
 
 		started := time.Now()
 
@@ -122,6 +122,9 @@ func (e *Engine) RunTurn(ctx context.Context, req TurnRequest) (TurnResult, erro
 				}
 
 				hander, ok := handers[block.Name]
+				if ok && len(allowedSet) > 0 {
+					_, ok = allowedSet[block.Name]
+				}
 				if !ok {
 					toolResults = append(toolResults,
 						anthropic.NewToolResultBlock(
@@ -173,4 +176,27 @@ func (e *Engine) RunTurn(ctx context.Context, req TurnRequest) (TurnResult, erro
 		messages = append(messages, toolResultMessages)
 	}
 
+}
+
+func filterAllowedTools(
+	toolParams []anthropic.ToolUnionParam,
+	allowed []string,
+) (map[string]struct{}, []anthropic.ToolUnionParam) {
+	if len(allowed) == 0 {
+		return nil, toolParams
+	}
+	set := make(map[string]struct{}, len(allowed))
+	for _, name := range allowed {
+		set[name] = struct{}{}
+	}
+	filtered := make([]anthropic.ToolUnionParam, 0, len(allowed))
+	for _, tool := range toolParams {
+		if tool.OfTool == nil {
+			continue
+		}
+		if _, ok := set[string(tool.OfTool.Name)]; ok {
+			filtered = append(filtered, tool)
+		}
+	}
+	return set, filtered
 }

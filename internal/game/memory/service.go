@@ -3,8 +3,11 @@ package memory
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
+	"regexp"
+	"strings"
 	"time"
 )
 
@@ -22,10 +25,11 @@ type VectorIndex interface {
 }
 
 type Service struct {
-	DB       *sql.DB
-	Embedder Embedder
-	Index    VectorIndex
-	IndexKey string
+	DB             *sql.DB
+	Embedder       Embedder
+	Index          VectorIndex
+	IndexKey       string
+	LastIndexError string
 }
 
 type Result struct {
@@ -110,10 +114,13 @@ func (s *Service) IndexBatch(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	s.LastIndexError = ""
 	for _, e := range pending {
 		itemCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		stage := "embed"
 		vec, indexErr := s.Embedder.EmbedMemory(e.Text, itemCtx)
 		if indexErr == nil {
+			stage = "upsert"
 			indexErr = s.Index.Upsert(itemCtx, e, vec)
 		}
 		cancel()
@@ -121,12 +128,14 @@ func (s *Service) IndexBatch(ctx context.Context) error {
 			return ctx.Err()
 		}
 		if indexErr != nil {
+			reason := classifyIndexError(stage, indexErr)
+			s.LastIndexError = reason
 			_, err = s.DB.ExecContext(ctx, `UPDATE game_memories SET attempts=MIN(attempts+1,8),retry_at=unixepoch()+MIN(300,5*(1<<MIN(attempts,6))) WHERE id=?`, e.ID)
 			if err != nil {
 				return err
 			}
 			// Do not log API errors containing provider payloads or personal text.
-			log.Printf("memory indexing deferred id=%d", e.ID)
+			log.Printf("memory indexing deferred id=%d reason=%s", e.ID, reason)
 			continue
 		}
 		_, err = s.DB.ExecContext(ctx, `UPDATE game_memories SET indexed_key=?,attempts=0,retry_at=0 WHERE id=?`, s.IndexKey, e.ID)
@@ -161,5 +170,29 @@ func (s *Service) Run(ctx context.Context) {
 			return
 		case <-ticker.C:
 		}
+	}
+}
+
+var embeddingStatusPattern = regexp.MustCompile(`status=(\d+)`)
+
+func classifyIndexError(stage string, err error) string {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return stage + ":deadline_exceeded"
+	}
+	msg := err.Error()
+	if m := embeddingStatusPattern.FindStringSubmatch(msg); len(m) == 2 {
+		return stage + ":status=" + m[1]
+	}
+	switch {
+	case strings.Contains(msg, "unexpected embedding dimension"):
+		return stage + ":unexpected_dimension"
+	case strings.Contains(msg, "returned an empty embedding"):
+		return stage + ":empty_embedding"
+	case strings.Contains(msg, "invalid memory vector"):
+		return stage + ":invalid_vector"
+	case stage == "embed":
+		return "embed:request_error"
+	default:
+		return stage + ":qdrant_error"
 	}
 }

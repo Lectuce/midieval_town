@@ -83,3 +83,29 @@ func TestLongTermMemoryReachesChatAndAutonomousDiscussion(t *testing.T) {
 	}
 	assertPrompt()
 }
+
+func TestAllowedToolsForNPCRoles(t *testing.T) {
+	contains := func(list []string, target string) bool {
+		for _, item := range list {
+			if item == target {
+				return true
+			}
+		}
+		return false
+	}
+	blacksmith := AllowedToolsForNPC("blacksmith")
+	if contains(blacksmith, "get_my_quest_status") || contains(blacksmith, "accept_repair_proposal") {
+		t.Fatalf("blacksmith exposed unauthorized quest/payer tools: %v", blacksmith)
+	}
+	if !contains(blacksmith, "propose_cart_repair") || !contains(blacksmith, "get_my_repair_resources") {
+		t.Fatalf("blacksmith missing repair tools: %v", blacksmith)
+	}
+	merchant := AllowedToolsForNPC("merchant")
+	if !contains(merchant, "get_my_quest_status") || !contains(merchant, "accept_repair_proposal") || contains(merchant, "propose_cart_repair") {
+		t.Fatalf("merchant tool scope invalid: %v", merchant)
+	}
+	guard := AllowedToolsForNPC("guard")
+	if len(guard) != 2 || !contains(guard, "get_agent_id") || !contains(guard, "get_known_facts") {
+		t.Fatalf("unexpected guard tools: %v", guard)
+	}
+}

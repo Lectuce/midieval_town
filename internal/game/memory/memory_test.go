@@ -243,3 +243,19 @@ func TestQdrantFilterContainsAllScopeBoundaries(t *testing.T) {
 		t.Fatal("missing filter fields")
 	}
 }
+
+func TestIndexBatchRecordsSanitizedDiagnosticReason(t *testing.T) {
+	db, _ := fixture(t)
+	ctx := context.Background()
+	if err := Project(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	idx := &fakeIndex{fail: true}
+	s := &Service{DB: db, Embedder: &fakeEmbed{}, Index: idx, IndexKey: "test"}
+	if err := s.IndexBatch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if s.LastIndexError != "upsert:qdrant_error" {
+		t.Fatalf("expected sanitized upsert diagnostic, got %q", s.LastIndexError)
+	}
+}

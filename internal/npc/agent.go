@@ -28,6 +28,34 @@ func (a *Agent) memoryPrompt(ctx context.Context, worldID, playerID, npcID, quer
 	return memory.Prompt(result.Entries)
 }
 
+// AllowedToolsForNPC returns the subset of NPC tools authorized for the character.
+func AllowedToolsForNPC(npcID string) []string {
+	switch npcID {
+	case "merchant":
+		return []string{
+			"get_agent_id",
+			"get_known_facts",
+			"get_my_quest_status",
+			"get_my_repair_resources",
+			"get_received_repair_proposals",
+			"accept_repair_proposal",
+			"respond_to_repair_proposal",
+		}
+	case "blacksmith":
+		return []string{
+			"get_agent_id",
+			"get_known_facts",
+			"get_my_repair_resources",
+			"propose_cart_repair",
+		}
+	default:
+		return []string{
+			"get_agent_id",
+			"get_known_facts",
+		}
+	}
+}
+
 func (a *Agent) Reply(
 	ctx context.Context,
 	character actor.NPC,
@@ -62,6 +90,7 @@ func (a *Agent) Reply(
 		Messages:     history,
 		Input:        req.Message,
 		ToolSet:      "npc",
+		AllowedTools: AllowedToolsForNPC(character.ID),
 		OnText:       onText,
 	})
 }

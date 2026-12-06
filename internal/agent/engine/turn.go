@@ -19,6 +19,7 @@ type TurnRequest struct {
 	Messages     []anthropic.MessageParam
 	Input        string
 	ToolSet      string
+	AllowedTools []string
 	OnText       func(string) error `json:"-"`
 	// Pure validation only. Never execute tools or mutate game state here.
 	ValidateText func(string) error `json:"-"`
