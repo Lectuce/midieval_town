@@ -219,6 +219,9 @@ func ClaimDiscussion(
 	)
 	if w.Input.Autonomous && w.Input.Kind != DiscussionDirector {
 		w.Input.AllowedActions = append(w.Input.AllowedActions, "ask_question")
+		if w.Input.Kind == DiscussionClarify {
+			w.Input.AllowedActions = append(w.Input.AllowedActions, "decline_disclosure")
+		}
 	}
 	if len(w.Input.AllowedActions) == 0 {
 		return w, ErrDiscussionInput
@@ -575,7 +578,7 @@ func applyNPCDecisionTx(
 			ctx, tx, n, responseID, "merchant", DiscussionReview, "",
 		)
 
-	case "clarify":
+	case "clarify", "decline_disclosure":
 		if w.Input.Autonomous {
 			target, kind := "merchant", DiscussionReview
 			if w.Input.ActorID == "merchant" {

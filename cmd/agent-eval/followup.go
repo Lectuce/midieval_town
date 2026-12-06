@@ -32,11 +32,57 @@ func seedFollowupFixture(ctx context.Context, db *sql.DB, town world.TownConfig,
 			return err
 		}
 	}
+	switch c.Fixture {
+	case "followup_budget_choice", "followup_payer_decline":
+		if _, err := db.ExecContext(ctx, `UPDATE repair_needs SET preferred_price_coins=5,max_price_coins=5`); err != nil {
+			return err
+		}
+		if c.Fixture == "followup_payer_decline" {
+			if _, err := db.ExecContext(ctx, `UPDATE npcs SET persona='精明、看重花销，今天最多只愿支付5枚钱币运费；超过5枚的运输报价必须拒绝，5枚及以下可以接受。' WHERE id='merchant'`); err != nil {
+				return err
+			}
+		}
+	case "followup_urgent_choice":
+		if _, err := db.ExecContext(ctx, `UPDATE repair_needs SET needed_by='1348-05-01T10:00:00Z',deadline_kind='hard'`); err != nil {
+			return err
+		}
+	case "followup_deadline_stop":
+		if _, err := db.ExecContext(ctx, `UPDATE repair_needs SET needed_by='1348-05-01T09:00:00Z',deadline_kind='hard'`); err != nil {
+			return err
+		}
+	}
 	w, err := neg.ClaimDiscussion(ctx, db)
 	if err != nil {
 		return err
 	}
-	return neg.FinishDiscussion(ctx, db, w, neg.DiscussionDecision{Action: "withdraw", Speech: "暂时不修车，我仍然需要把现场铁矿运回仓库，可以另谈运输。"})
+	switch c.Fixture {
+	case "followup_budget_choice":
+		if err = neg.FinishDiscussion(ctx, db, w, neg.DiscussionDecision{Action: "request_change", Speech: "我这次预算上限只有5枚钱币，修不好就先想法把铁矿运回仓库。", Topic: "price", Reason: "公开预算上限为5枚", Disclose: []string{"preferred_price_coins", "max_price_coins"}}); err != nil {
+			return err
+		}
+		if w, err = neg.ClaimDiscussion(ctx, db); err != nil {
+			return err
+		}
+		return neg.FinishDiscussion(ctx, db, w, neg.DiscussionDecision{Action: "withdraw", Speech: "5枚预算没法修这辆车，这次修不了。", ReplyToEventID: w.Input.Request.EventID})
+	case "followup_urgent_choice":
+		if err = neg.FinishDiscussion(ctx, db, w, neg.DiscussionDecision{Action: "request_change", Speech: "最晚10点前必须运到仓库，赶不上车就得另想办法运矿。", Topic: "duration", Reason: "公开10点硬期限", Disclose: []string{"deadline"}}); err != nil {
+			return err
+		}
+		if w, err = neg.ClaimDiscussion(ctx, db); err != nil {
+			return err
+		}
+		return neg.FinishDiscussion(ctx, db, w, neg.DiscussionDecision{Action: "withdraw", Speech: "10点前修不完也运不到，这次修不了。", ReplyToEventID: w.Input.Request.EventID})
+	case "followup_deadline_stop":
+		if err = neg.FinishDiscussion(ctx, db, w, neg.DiscussionDecision{Action: "request_change", Speech: "09点前就必须把矿运回仓库，没有更多时间了。", Topic: "duration", Reason: "公开09点硬期限", Disclose: []string{"deadline"}}); err != nil {
+			return err
+		}
+		if w, err = neg.ClaimDiscussion(ctx, db); err != nil {
+			return err
+		}
+		return neg.FinishDiscussion(ctx, db, w, neg.DiscussionDecision{Action: "withdraw", Speech: "1小时内修不好车，这次修不了。", ReplyToEventID: w.Input.Request.EventID})
+	default:
+		return neg.FinishDiscussion(ctx, db, w, neg.DiscussionDecision{Action: "withdraw", Speech: "暂时不修车，我仍然需要把现场铁矿运回仓库，可以另谈运输。"})
+	}
 }
 
 func runFollowup(ctx context.Context, db *sql.DB, c Case, r *Recorder, s *director.Service, result map[string]any) {

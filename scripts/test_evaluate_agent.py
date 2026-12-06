@@ -73,6 +73,24 @@ class EvaluationTests(unittest.TestCase):
         chg_r={'before':before,'after':chg_after,'trace':chg_trace,'view':{'followup':{'phase':'completed','director_calls':2,'calls':5,'offer':{'npc':'porter','total_fee':9},'messages':[{'actor':'game_service','text':'运输条件已变化，旧安排已撤销，需要重新选择并确认。'}]}}}
         self.assertTrue(ev.grade(chg,chg_r)['deterministic_pass'])
 
+        bud=next(c for c in ev.read_json(ev.DEFAULT_DATA) if c['id']=='followup_budget_choice')
+        bud_trace=[
+            {'committed':True,'model_valid':True,'input':{'actor':'town-director','state':{'phase':'director'}},'decision':{'action':'contact','candidate':'innkeeper'}},
+            {'committed':True,'model_valid':True,'input':{'actor':'innkeeper','state':{'phase':'carrier'}},'decision':{'action':'accept'}},
+            {'committed':True,'model_valid':True,'input':{'actor':'merchant','state':{'phase':'payer'}},'decision':{'action':'accept'}},
+        ]
+        bud_r={'before':before,'after':rej_after,'trace':bud_trace,'view':{'followup':{'phase':'completed','director_calls':1,'calls':3,'offer':{'npc':'innkeeper','total_fee':5,'total_minutes':150},'messages':[]}}}
+        self.assertTrue(ev.grade(bud,bud_r)['deterministic_pass'])
+
+        urg=next(c for c in ev.read_json(ev.DEFAULT_DATA) if c['id']=='followup_urgent_choice')
+        urg_r={'before':before,'after':after,'trace':trace,'view':{'followup':{'phase':'completed','director_calls':1,'calls':3,'offer':{'npc':'porter','total_fee':6,'total_minutes':90},'messages':[]}}}
+        self.assertTrue(ev.grade(urg,urg_r)['deterministic_pass'])
+
+        stp=next(c for c in ev.read_json(ev.DEFAULT_DATA) if c['id']=='followup_deadline_stop')
+        stp_trace=[{'committed':True,'model_valid':True,'input':{'actor':'town-director','state':{'phase':'director'}},'decision':{'action':'stop'}}]
+        stp_r={'before':before,'after':copy.deepcopy(before),'trace':stp_trace,'view':{'followup':{'phase':'stopped','director_calls':1,'calls':1,'offer':{},'messages':[]}}}
+        self.assertTrue(ev.grade(stp,stp_r)['deterministic_pass'])
+
     def test_dataset_valid_and_origins_honest(self):
         cases = ev.read_json(ev.DEFAULT_DATA)
         ev.validate_cases(cases)

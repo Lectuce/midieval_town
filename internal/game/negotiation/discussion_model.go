@@ -200,7 +200,7 @@ func ValidateDiscussionDecision(
 	if input.Autonomous && d.Action == "ask_question" {
 		return validateNPCQuestion(input, d)
 	}
-	allowed := false
+	allowed := input.Autonomous && input.Kind == DiscussionClarify && d.Action == "decline_disclosure"
 	for _, action := range AllowedDiscussionActions(input.Kind, input.ActorID) {
 		if d.Action == action {
 			allowed = true
@@ -267,14 +267,21 @@ func ValidateDiscussionDecision(
 	} else if d.ReplyToEventID != "" {
 		return invalidDiscussion("unexpected_reply_event")
 	}
-	if _, err := resolveDisclosures(input, d.Disclose); err != nil {
+	conditions, err := resolveDisclosures(input, d.Disclose)
+	if err != nil {
 		return invalidDiscussion("invalid_disclosure")
 	}
 
 	switch d.Action {
-	case "request_change", "clarify":
+	case "request_change", "clarify", "decline_disclosure":
 		if !discussionTopicOK(d.Topic) || !discussionTextOK(d.Reason) {
 			return invalidDiscussion("invalid_npc_topic_or_reason")
+		}
+		if d.Action == "decline_disclosure" && len(d.Disclose) != 0 {
+			return invalidDiscussion("decline_disclosure_cannot_disclose")
+		}
+		if input.Autonomous && input.Kind == DiscussionClarify && input.Request != nil && d.Action == "clarify" && !clarificationProgress(input, conditions) {
+			return invalidDiscussion("clarify_requires_relevant_disclosure")
 		}
 	case "counteroffer":
 		if d.Terms == nil ||

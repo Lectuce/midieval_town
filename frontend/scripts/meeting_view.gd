@@ -214,9 +214,9 @@ func _show_session(session: Dictionary) -> void:
 	var content: String = Presentation.transcript(session.get("messages", []))
 	var followup = session.get("followup")
 	if followup is Dictionary:
-		content += "\n\n—— 后续运输委托（远程接洽）——"
-		for message in followup.get("messages", []):
-			content += "\n\n" + Presentation.actor_name(str(message.get("actor", ""))) + "：\n" + str(message.get("text", ""))
+		var extra: String = Presentation.followup_transcript(followup)
+		if not extra.is_empty():
+			content += ("\n\n" if not content.is_empty() else "") + "—— 货车未修成 · 镇上运矿进展 ——\n\n" + extra
 
 	if content.is_empty():
 		if state in ["inviting", "travelling"]:

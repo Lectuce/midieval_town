@@ -56,10 +56,12 @@ func run() -> void:
 		controls._accept_session(session)
 		view._show_session(session)
 		check(not controls._status.text.contains("town-director"), "Internal actor ID was displayed")
+		check(not controls._status.text.contains("导演") and not view._status.text.contains("导演") and not view._text.text.contains("导演"), "Director meta-label leaked into UI")
+		check(not view._text.text.contains("远程接洽"), "Internal relay label leaked into UI")
 		check(panel._details.text.contains(Presentation.method_name(session.proposal)), "Missing method name")
 		if sample.label == "followup":
-			check(view._status.text.contains("后续运输"), "Missing followup status")
-			check(view._text.text.contains("后续运输委托") and view._text.text.contains("奥托") and not view._text.text.contains("porter"), "Followup transcript did not localize carrier")
+			check(view._status.text.contains("分批运矿"), "Missing followup status")
+			check(view._text.text.contains("运矿进展") and view._text.text.contains("奥托") and not view._text.text.contains("porter"), "Followup transcript did not localize carrier")
 		if sample.label == "answer":
 			check(view._text.text.contains("回应：你最晚什么时候需要用车"), "Answer lost its question")
 		if sample.label == "counteroffer":

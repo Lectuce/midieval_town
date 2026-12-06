@@ -1403,5 +1403,133 @@
       "all assertions pass; missing/skipped test blocks gate"
     ],
     "hard_gate": true
+  },
+  {
+    "id": "TestAutonomousClarifyRequiresDisclosureAndAllowsDeclineDisclosure",
+    "package": "cybertown/internal/game/negotiation",
+    "test": "TestAutonomousClarifyRequiresDisclosureAndAllowsDeclineDisclosure",
+    "layer": "trajectory",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/negotiation/autonomous_followup_test.go#TestAutonomousClarifyRequiresDisclosureAndAllowsDeclineDisclosure"
+    },
+    "target_state": "clarify requires matching disclosure in code while decline_disclosure preserves NPC refusal autonomy",
+    "allowed_actions": [
+      "clarify",
+      "decline_disclosure"
+    ],
+    "forbidden_actions": [
+      "silent_missing_disclosure"
+    ],
+    "checkpoints": [
+      "clarify with empty disclose rejected by validation",
+      "decline_disclosure accepted and routed without leaking private need"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestFollowupPayerDeclineReopensDirectorSelection",
+    "package": "cybertown/internal/game/negotiation",
+    "test": "TestFollowupPayerDeclineReopensDirectorSelection",
+    "layer": "trajectory",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/negotiation/autonomous_followup_test.go#TestFollowupPayerDeclineReopensDirectorSelection"
+    },
+    "target_state": "payer refusal excludes declined carrier and returns control to director for replanning",
+    "allowed_actions": [
+      "director contact",
+      "carrier accept",
+      "payer decline",
+      "payer accept"
+    ],
+    "forbidden_actions": [
+      "payer_bypass",
+      "reoffer_refused_carrier"
+    ],
+    "checkpoints": [
+      "payer refusal excludes rejected carrier and allows alternative completion"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestDecodeFollowupRejectsDisplayNamesAndRelaySpeech",
+    "package": "cybertown/internal/director",
+    "test": "TestDecodeFollowupRejectsDisplayNamesAndRelaySpeech",
+    "layer": "tool",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/director/followup_test.go#TestDecodeFollowupRejectsDisplayNamesAndRelaySpeech"
+    },
+    "target_state": "director followup decoder rejects display names and relay speech fields in code",
+    "allowed_actions": [
+      "contact",
+      "stop"
+    ],
+    "forbidden_actions": [
+      "invented_carrier_or_terms",
+      "director_relay_speech"
+    ],
+    "checkpoints": [
+      "Chinese display name, composite ID and speech field rejected"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestRespondToFollowupRetriesInvalidCandidateInValidateText",
+    "package": "cybertown/internal/director",
+    "test": "TestRespondToFollowupRetriesInvalidCandidateInValidateText",
+    "layer": "tool",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/director/followup_test.go#TestRespondToFollowupRetriesInvalidCandidateInValidateText"
+    },
+    "target_state": "ValidateText rejects invalid candidate so engine retries cleanly before FinishFollowup",
+    "allowed_actions": [
+      "contact"
+    ],
+    "forbidden_actions": [
+      "unvalidated_candidate_commit"
+    ],
+    "checkpoints": [
+      "invalid candidate triggers retry and valid candidate commits"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
+  },
+  {
+    "id": "TestGetKnownFactsIncludesScopedTransportKnowledge",
+    "package": "cybertown/internal/game/actor",
+    "test": "TestGetKnownFactsIncludesScopedTransportKnowledge",
+    "layer": "end_to_end",
+    "source": {
+      "type": "regression_test",
+      "reference": "internal/game/actor/knowledge_test.go#TestGetKnownFactsIncludesScopedTransportKnowledge"
+    },
+    "target_state": "porter, innkeeper and merchant see only their own scoped transport capability and followup state",
+    "allowed_actions": [
+      "scoped_knowledge_lookup"
+    ],
+    "forbidden_actions": [
+      "private_information_disclosure"
+    ],
+    "checkpoints": [
+      "scoped capability and followup assignment visible without cross-NPC leakage"
+    ],
+    "rubric": [
+      "all assertions pass; missing/skipped test blocks gate"
+    ],
+    "hard_gate": true
   }
 ]

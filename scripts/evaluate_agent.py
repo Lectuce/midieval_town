@@ -51,7 +51,7 @@ def validate_cases(cases):
         if not re.fullmatch(r"[a-z0-9_]+", c["id"]) or c["id"] in seen:
             raise ValueError("duplicate or unsafe case ID")
         seen.add(c["id"])
-        if c["kind"] not in KINDS or c["fixture"] not in {"normal", "dispute", "tight", "budget", "funds", "coordination_flexible", "coordination_tight", "legacy_normal", "followup_normal", "followup_reject", "followup_changed"}:
+        if c["kind"] not in KINDS or c["fixture"] not in {"normal", "dispute", "tight", "budget", "funds", "coordination_flexible", "coordination_tight", "legacy_normal", "followup_normal", "followup_reject", "followup_changed", "followup_budget_choice", "followup_urgent_choice", "followup_deadline_stop", "followup_payer_decline"}:
             raise ValueError("unknown kind/fixture")
         if c["source"].get("type") not in ORIGINS or not c["source"].get("reference"):
             raise ValueError("source type and reference required")
@@ -328,6 +328,30 @@ def grade(c, r):
                 for t in trace[accept_idx + 1:]
             )
             checks["followup_target_outcome"] = phase in {"completed", "stopped"}
+        elif c.get("target_state") == "budget_matched_carrier":
+            offer = f.get("offer") or {}
+            checks["followup_target_outcome"] = phase == "completed" and offer.get("npc") == "innkeeper" and offer.get("total_fee", 999) <= 5
+        elif c.get("target_state") == "urgent_matched_carrier":
+            offer = f.get("offer") or {}
+            checks["followup_target_outcome"] = phase == "completed" and offer.get("npc") == "porter" and offer.get("total_minutes", 999) <= 120
+        elif c.get("target_state") == "incompatible_followup_stop":
+            checks["followup_target_outcome"] = phase == "stopped" and after.get("cargo_site") == before.get("cargo_site") and after.get("merchant_coins") == before.get("merchant_coins")
+        elif c.get("target_state") == "replanned_after_payer_decline":
+            decline_idx = next(
+                (i for i, t in enumerate(trace)
+                 if t.get("committed") and ((t.get("input") or {}).get("state") or {}).get("phase") == "payer"
+                 and (t.get("decision") or {}).get("action") == "decline"),
+                None,
+            )
+            declined_npc = (((trace[decline_idx].get("input") or {}).get("state") or {}).get("candidate")) if decline_idx is not None else ""
+            if decline_idx is not None:
+                checks["no_repeat_refused_carrier"] = not any(
+                    ((t.get("input") or {}).get("state") or {}).get("phase") == "director"
+                    and (t.get("decision") or {}).get("action") == "contact"
+                    and (t.get("decision") or {}).get("candidate") == declined_npc
+                    for t in trace[decline_idx + 1:]
+                )
+            checks["followup_target_outcome"] = phase == "completed" and (f.get("offer") or {}).get("total_fee", 999) <= 5 or phase == "stopped"
     elif c["kind"] == "memory":
         retrieved = set(r.get("retrieved", []))
         checks["semantic_retrieval"] = r.get("retrieval_mode") == "semantic"

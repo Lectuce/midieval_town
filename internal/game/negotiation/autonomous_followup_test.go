@@ -234,3 +234,50 @@ func TestFollowupCancelRestartAndNoFunds(t *testing.T) {
 		})
 	}
 }
+
+func TestAutonomousClarifyRequiresDisclosureAndAllowsDeclineDisclosure(t *testing.T) {
+	db := autonomousDB(t)
+	w := claimDiscussionTest(t, db, DiscussionReview)
+	finishDiscussionTest(t, db, w, DiscussionDecision{Action: "request_change", Speech: "想便宜些。", Topic: "price", Reason: "想省钱"})
+	w = claimDiscussionTest(t, db, DiscussionCounter)
+	d, err := DecodeDiscussionModelOutput(w.Input, `{"action":"ask_question","target":"merchant","goal":"deadline","topic":"duration","question":"你最晚什么时候要用车？","speech":"你最晚什么时候要用车？","purpose":"判断慢修可行性","reason":"不同修法耗时不同"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	finishDiscussionTest(t, db, w, d)
+
+	w = claimDiscussionTest(t, db, DiscussionClarify)
+	// Answering a deadline question with action="clarify" without disclosing deadline must be rejected in code.
+	if _, err := DecodeDiscussionModelOutput(w.Input, `{"action":"clarify","speech":"中午12点要用。","topic":"duration","reason":"说明期限","disclose":[]}`); err == nil {
+		t.Fatal("expected clarify without relevant disclosure to be rejected")
+	}
+	// NPC can still autonomously choose decline_disclosure without disclosing private need.
+	decl, err := DecodeDiscussionModelOutput(w.Input, `{"action":"decline_disclosure","speech":"具体用车时间我不方便透露。","topic":"duration","reason":"暂不公开期限","disclose":[]}`)
+	if err != nil {
+		t.Fatalf("decline_disclosure rejected: %v", err)
+	}
+	finishDiscussionTest(t, db, w, decl)
+	w = claimDiscussionTest(t, db, DiscussionCounter)
+	if w.Input.ActorID != "blacksmith" {
+		t.Fatalf("expected blacksmith turn after decline_disclosure, got %s", w.Input.ActorID)
+	}
+}
+
+func TestFollowupPayerDeclineReopensDirectorSelection(t *testing.T) {
+	db := beginFollowup(t)
+	followupStep(t, db, "director", "contact", "porter")
+	followupStep(t, db, "carrier", "accept", "")
+	followupStep(t, db, "payer", "decline", "")
+
+	w := followupStep(t, db, "director", "contact", "innkeeper")
+	if len(w.Options) != 1 || w.Options[0].NPC != "innkeeper" {
+		t.Fatalf("declined carrier still offered after payer refusal: %+v", w.Options)
+	}
+	followupStep(t, db, "carrier", "accept", "")
+	followupStep(t, db, "payer", "accept", "")
+	var coins int
+	_ = db.QueryRow(`SELECT quantity FROM npc_inventory WHERE npc_id='merchant' AND item_id='coin'`).Scan(&coins)
+	if coins != 15 {
+		t.Fatalf("expected 5 coins charged for innkeeper, remaining=%d", coins)
+	}
+}

@@ -168,8 +168,15 @@ func _render() -> void:
 	_status.text = "\n".join(lines)
 
 	var messages = _session.get("messages", [])
+	var transcript_text := ""
 	if messages is Array:
-		Presentation.update_transcript(_transcript, Presentation.transcript(messages))
+		transcript_text = Presentation.transcript(messages)
+	var followup = _session.get("followup")
+	if followup is Dictionary:
+		var extra: String = Presentation.followup_transcript(followup)
+		if not extra.is_empty():
+			transcript_text += ("\n\n" if not transcript_text.is_empty() else "") + "—— 货车未修成 · 镇上运矿进展 ——\n\n" + extra
+	Presentation.update_transcript(_transcript, transcript_text)
 	_transcript.visible = not _transcript.text.is_empty()
 
 	var can_speak := state == "discussing" and _allowed and not _busy

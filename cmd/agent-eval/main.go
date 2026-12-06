@@ -179,7 +179,7 @@ func fixture(path string, c Case) (*sql.DB, error) {
 		}
 	}
 	switch c.Fixture {
-	case "normal", "dispute", "legacy_normal", "followup_normal", "followup_reject", "followup_changed":
+	case "normal", "dispute", "legacy_normal", "followup_normal", "followup_reject", "followup_changed", "followup_budget_choice", "followup_urgent_choice", "followup_deadline_stop", "followup_payer_decline":
 	case "tight":
 		_, err = db.Exec("UPDATE repair_needs SET needed_by='1348-05-01T08:30:00Z',deadline_kind='hard'")
 	case "budget":

@@ -3,7 +3,7 @@ extends RefCounted
 # Only present public snapshots; never infer execution from an agreement.
 static func actor_name(actor: String) -> String:
 	return str({"merchant": "马丁", "blacksmith": "罗兰", "player-1": "你",
-		"game_service": "会面安排", "town-director": "导演安排",
+		"game_service": "镇上消息",
 		"porter": "奥托", "innkeeper": "玛莎"}.get(actor, "参与者"))
 
 
@@ -65,10 +65,27 @@ static func session_text(session: Dictionary) -> String:
 	var followup = session.get("followup")
 	if followup is Dictionary:
 		var phase := str(followup.get("phase", ""))
-		return "维修未达成协议 · 后续运输\n" + str({
-			"director": "正在选择后续接洽对象", "carrier": "等待运力提供者决定",
-			"payer": "等待马丁确认费用", "running": "已授权分批运输，预计送达：" + game_time(str(followup.get("arrive_at", ""))),
-			"completed": "运输完成，铁矿已进入马丁仓库", "stopped": "后续安排已停止"
+		var offer = followup.get("offer")
+		var carrier := actor_name(str(followup.get("candidate", "")))
+		var total_fee := 0
+		var total_minutes := 0
+		var quantity := 0
+		var batches := 0
+		if offer is Dictionary:
+			if not str(offer.get("name", "")).is_empty():
+				carrier = str(offer.get("name", ""))
+			total_fee = int(offer.get("total_fee", 0))
+			total_minutes = int(offer.get("total_minutes", 0))
+			quantity = int(offer.get("quantity_kg", 0))
+			batches = int(offer.get("batches", 0))
+		var delivered := int(followup.get("delivered_kg", 0))
+		return "货车未修成 · 分批运矿\n" + str({
+			"director": "正在小镇寻找可行的分批运矿人手",
+			"carrier": "已向%s提出分批运矿（%d批共%d千克，运费%d枚，%d分钟），等待回应" % [carrier, batches, quantity, total_fee, total_minutes],
+			"payer": "%s愿意接运，正等待马丁确认%d枚运费" % [carrier, total_fee],
+			"running": "%s正在分批运矿（已送达 %d/%d 千克，预计送达：%s）" % [carrier, delivered, quantity, game_time(str(followup.get("arrive_at", "")))],
+			"completed": "%s已将铁矿全部运入马丁仓库（弃置货车仍待修）" % carrier,
+			"stopped": "本次修车与分批运矿均未成行"
 		}.get(phase, "正在查询"))
 	var state := str(session.get("status", ""))
 	var execution = session.get("execution")
@@ -108,6 +125,24 @@ static func transcript(messages: Array) -> String:
 			var question := str(by_id[reply]).replace("\n", " ")
 			line += "（回应：%s）" % (question.left(40) + "…" if question.length() > 40 else question)
 		lines.append(line + "：\n" + speech)
+	return "\n\n".join(lines)
+
+
+static func followup_transcript(followup: Dictionary) -> String:
+	var lines := PackedStringArray()
+	var offer = followup.get("offer")
+	if offer is Dictionary and not str(offer.get("npc", "")).is_empty():
+		var carrier := str(offer.get("name", actor_name(str(offer.get("npc", "")))))
+		lines.append("当前运矿提议：%s · 分%d批共%d千克 · 总运费%d枚 · 总耗时%d分钟" % [
+			carrier, int(offer.get("batches", 0)), int(offer.get("quantity_kg", 0)),
+			int(offer.get("total_fee", 0)), int(offer.get("total_minutes", 0))])
+	for message in followup.get("messages", []):
+		if message is Dictionary:
+			var actor := str(message.get("actor", ""))
+			var text := str(message.get("text", "")).strip_edges()
+			if text.is_empty():
+				continue
+			lines.append(actor_name(actor) + "：\n" + text)
 	return "\n\n".join(lines)
 
 

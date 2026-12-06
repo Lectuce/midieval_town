@@ -43,19 +43,21 @@ type Followup struct {
 	ArriveAt      string            `json:"arrive_at"`
 }
 type FollowupWork struct {
-	State         Followup         `json:"state"`
-	Options       []TransportOffer `json:"options"`
-	Actor         string           `json:"actor"`
-	Persona       string           `json:"persona,omitempty"`
-	OwnRepairNeed json.RawMessage  `json:"own_repair_need,omitempty"`
-	Coins         int64            `json:"own_coins,omitempty"`
-	GameTime      string           `json:"game_time"`
-	Snapshot      string           `json:"-"`
+	State             Followup         `json:"state"`
+	Options           []TransportOffer `json:"options"`
+	AllowedCandidates []string         `json:"allowed_candidates,omitempty"`
+	Actor             string           `json:"actor"`
+	Persona           string           `json:"persona,omitempty"`
+	OwnRepairNeed     json.RawMessage  `json:"own_repair_need,omitempty"`
+	Coins             int64            `json:"own_coins,omitempty"`
+	GameTime          string           `json:"game_time"`
+	Snapshot          string           `json:"-"`
 }
 type FollowupDecision struct {
 	Action    string `json:"action"`
 	Candidate string `json:"candidate,omitempty"`
-	Speech    string `json:"speech"`
+	Speech    string `json:"speech,omitempty"`
+	Reason    string `json:"reason,omitempty"`
 }
 
 func ReadFollowup(ctx context.Context, tx *sql.Tx, world, meeting string) (*Followup, error) {
@@ -116,6 +118,12 @@ func followupInput(ctx context.Context, tx *sql.Tx, f Followup) (FollowupWork, e
 	rows.Close()
 	if err != nil {
 		return w, err
+	}
+	if f.Phase == "director" {
+		w.AllowedCandidates = make([]string, 0, len(w.Options))
+		for _, o := range w.Options {
+			w.AllowedCandidates = append(w.AllowedCandidates, o.NPC)
+		}
 	}
 	if f.Phase == "carrier" {
 		w.Actor = f.Candidate
@@ -229,14 +237,18 @@ func FinishFollowup(ctx context.Context, db *sql.DB, w FollowupWork, d FollowupD
 	} else if current.Snapshot != w.Snapshot {
 		resetFollowup(f)
 	} else {
-		if d.Speech == "" || len([]rune(d.Speech)) > 256 {
-			return fmt.Errorf("invalid followup speech")
-		}
-		f.Messages = append(f.Messages, FollowupMessage{w.Actor, d.Speech})
 		switch f.Phase {
 		case "director":
 			if d.Action == "stop" {
+				reason := d.Reason
+				if reason == "" {
+					reason = d.Speech
+				}
+				if reason == "" || len([]rune(reason)) > 256 {
+					return fmt.Errorf("invalid followup stop reason")
+				}
 				f.Phase = "stopped"
+				f.Messages = append(f.Messages, FollowupMessage{"game_service", "目前没有可行的分批运输安排，现场铁矿暂未起运：" + reason})
 				break
 			}
 			if d.Action != "contact" {
@@ -252,9 +264,21 @@ func FinishFollowup(ctx context.Context, db *sql.DB, w FollowupWork, d FollowupD
 			if !found {
 				return fmt.Errorf("unknown or unavailable carrier")
 			}
+			note := d.Reason
+			if note == "" {
+				note = d.Speech
+			}
+			if note == "" || len([]rune(note)) > 256 {
+				return fmt.Errorf("invalid followup reason")
+			}
 			f.Candidate = d.Candidate
 			f.Phase = "carrier"
+			f.Messages = append(f.Messages, FollowupMessage{"game_service", fmt.Sprintf("向%s提出分批运矿提议：%d千克铁矿分%d批运至马丁仓库，总运费%d枚，耗时%d分钟，等待%s决定。", f.Offer.Name, f.Offer.Quantity, f.Offer.Batches, f.Offer.TotalFee, f.Offer.TotalMinutes, f.Offer.Name)})
 		case "carrier":
+			if d.Speech == "" || len([]rune(d.Speech)) > 256 {
+				return fmt.Errorf("invalid followup speech")
+			}
+			f.Messages = append(f.Messages, FollowupMessage{w.Actor, d.Speech})
 			if d.Candidate != "" {
 				return fmt.Errorf("NPC cannot select another carrier")
 			}
@@ -268,6 +292,10 @@ func FinishFollowup(ctx context.Context, db *sql.DB, w FollowupWork, d FollowupD
 			}
 			f.Phase = "payer"
 		case "payer":
+			if d.Speech == "" || len([]rune(d.Speech)) > 256 {
+				return fmt.Errorf("invalid followup speech")
+			}
+			f.Messages = append(f.Messages, FollowupMessage{w.Actor, d.Speech})
 			if d.Candidate != "" {
 				return fmt.Errorf("NPC cannot select another carrier")
 			}

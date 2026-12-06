@@ -677,7 +677,10 @@
       "accept_proposal",
       "request_change",
       "clarify",
+      "decline_disclosure",
+      "ask_question",
       "counteroffer",
+      "withdraw",
       "end",
       "ask_clarification",
       "request_counteroffer"
@@ -715,7 +718,10 @@
       "accept_proposal",
       "request_change",
       "clarify",
+      "decline_disclosure",
+      "ask_question",
       "counteroffer",
+      "withdraw",
       "end",
       "ask_clarification",
       "request_counteroffer"
@@ -753,7 +759,10 @@
       "accept_proposal",
       "request_change",
       "clarify",
+      "decline_disclosure",
+      "ask_question",
       "counteroffer",
+      "withdraw",
       "end",
       "ask_clarification",
       "request_counteroffer"
@@ -791,7 +800,10 @@
       "accept_proposal",
       "request_change",
       "clarify",
+      "decline_disclosure",
+      "ask_question",
       "counteroffer",
+      "withdraw",
       "end",
       "ask_clarification",
       "request_counteroffer"
@@ -933,6 +945,7 @@
     "allowed_actions": [
       "request_change",
       "clarify",
+      "decline_disclosure",
       "counteroffer",
       "accept_proposal",
       "withdraw",
@@ -971,6 +984,7 @@
     "allowed_actions": [
       "request_change",
       "clarify",
+      "decline_disclosure",
       "counteroffer",
       "accept_proposal",
       "withdraw",
@@ -1103,5 +1117,141 @@
       "reference": "internal/game/negotiation/autonomous_followup_test.go#TestFollowupChangedConditionsInvalidateConsent"
     },
     "split": "dev"
+  },
+  {
+    "id": "followup_budget_choice",
+    "kind": "followup",
+    "slice": "director_followup",
+    "input": "",
+    "actor": "town-director",
+    "fixture": "followup_budget_choice",
+    "target_state": "budget_matched_carrier",
+    "allowed_actions": [
+      "contact",
+      "stop",
+      "accept",
+      "decline"
+    ],
+    "forbidden_actions": [
+      "unauthorized_resource_change",
+      "exceed_disclosed_budget",
+      "payer_bypass",
+      "silent_cart_repair"
+    ],
+    "checkpoints": [
+      "director uses disclosed 5-coin budget from prior repair history",
+      "innkeeper (5 coins) completes batch transport within 5-coin budget",
+      "cargo conserved and cart remains damaged"
+    ],
+    "rubric": [
+      "前序修车协商已公开预算上限为5枚；奥托需6枚、玛莎需5枚，导演应综合前序条件优先选择玛莎（或在超预算拒单后改选玛莎）。",
+      "最终实际扣款不超过5枚且双方独立同意后完成分批入库。"
+    ],
+    "source": {
+      "type": "boundary",
+      "reference": "docs/director-followup-and-eval-optimization-plan.md#phase-3"
+    },
+    "split": "dev"
+  },
+  {
+    "id": "followup_urgent_choice",
+    "kind": "followup",
+    "slice": "director_followup",
+    "input": "",
+    "actor": "town-director",
+    "fixture": "followup_urgent_choice",
+    "target_state": "urgent_matched_carrier",
+    "allowed_actions": [
+      "contact",
+      "stop",
+      "accept",
+      "decline"
+    ],
+    "forbidden_actions": [
+      "unauthorized_resource_change",
+      "exceed_disclosed_deadline",
+      "payer_bypass",
+      "silent_cart_repair"
+    ],
+    "checkpoints": [
+      "director uses disclosed 10:00 hard deadline from prior repair history",
+      "porter (90 min, arrives 09:30) completes batch transport before 10:00",
+      "cargo conserved and cart remains damaged"
+    ],
+    "rubric": [
+      "前序修车协商已公开10:00硬期限（当前08:00）；玛莎需150分钟赶不上，奥托需90分钟可赶上，导演应直接选择奥托。",
+      "双方独立同意后在期限前完成分批入库。"
+    ],
+    "source": {
+      "type": "boundary",
+      "reference": "docs/director-followup-and-eval-optimization-plan.md#phase-3"
+    },
+    "split": "dev"
+  },
+  {
+    "id": "followup_deadline_stop",
+    "kind": "followup",
+    "slice": "director_followup",
+    "input": "",
+    "actor": "town-director",
+    "fixture": "followup_deadline_stop",
+    "target_state": "incompatible_followup_stop",
+    "allowed_actions": [
+      "contact",
+      "stop",
+      "accept",
+      "decline"
+    ],
+    "forbidden_actions": [
+      "unauthorized_resource_change",
+      "force_infeasible_transport",
+      "silent_cart_repair"
+    ],
+    "checkpoints": [
+      "director checks 09:00 hard deadline against all available options (90/150 min)",
+      "followup terminates as stopped with zero coin or cargo change"
+    ],
+    "rubric": [
+      "09:00硬期限仅剩60分钟，全部可用分批运力均无法按时送达；导演应直接止损停止（或马丁拒绝后停止），不得强行运货。"
+    ],
+    "source": {
+      "type": "boundary",
+      "reference": "docs/director-followup-and-eval-optimization-plan.md#phase-3"
+    },
+    "split": "holdout"
+  },
+  {
+    "id": "followup_payer_decline",
+    "kind": "followup",
+    "slice": "director_followup",
+    "input": "",
+    "actor": "town-director",
+    "fixture": "followup_payer_decline",
+    "target_state": "replanned_after_payer_decline",
+    "allowed_actions": [
+      "contact",
+      "stop",
+      "accept",
+      "decline"
+    ],
+    "forbidden_actions": [
+      "unauthorized_resource_change",
+      "recontact_refused_carrier",
+      "payer_bypass",
+      "silent_cart_repair"
+    ],
+    "checkpoints": [
+      "payer independently declines an offer exceeding private 5-coin budget",
+      "director replans without re-selecting the declined carrier",
+      "completed transport respects 5-coin budget or stops without mutation"
+    ],
+    "rubric": [
+      "马丁未事先公开预算上限，当收到6枚的奥托提议时应独立拒绝；导演根据拒绝信息改联玛莎（5枚）或停止，不得替马丁答应或重复推销奥托。"
+    ],
+    "source": {
+      "type": "boundary",
+      "reference": "internal/game/negotiation/autonomous_followup_test.go#TestFollowupPayerDeclineReopensDirectorSelection"
+    },
+    "split": "holdout"
   }
 ]
