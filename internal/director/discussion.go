@@ -66,7 +66,7 @@ func (s *Service) PlanDiscussion(
 		end：
 		明确退出、没有可讨论的余地或继续只会重复时结束。
 
-		topic 只能是 price、materials、duration。
+		topic 只能是 price、materials、duration（绝不能把 repair_options、deadline、payment、revised_terms 等 goal 值填入 topic；询问其他修法时，围绕费用分歧填 price，围绕工时/材料取舍填 duration 或 materials）。
 		根据公开分歧选择相关议题：
 		例如对方表示工期可以商量，可以请求围绕工期调整报价。
 		不要每次都机械要求降价。

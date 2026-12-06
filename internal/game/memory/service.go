@@ -190,6 +190,12 @@ func classifyIndexError(stage string, err error) string {
 		return stage + ":empty_embedding"
 	case strings.Contains(msg, "invalid memory vector"):
 		return stage + ":invalid_vector"
+	case strings.Contains(msg, "connection refused"):
+		return stage + ":connection_refused"
+	case strings.Contains(msg, "no such host"):
+		return stage + ":dns_error"
+	case strings.Contains(msg, "tls:"):
+		return stage + ":tls_error"
 	case stage == "embed":
 		return "embed:request_error"
 	default:

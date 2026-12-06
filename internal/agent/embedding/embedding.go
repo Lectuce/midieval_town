@@ -93,14 +93,8 @@ func (e *Embedder) embed(text string, instruction string, ctx context.Context) (
 	}
 
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-
 		var apiError apiErrorResponse
-		err := json.Unmarshal(responseBody, &apiError)
-		if err != nil {
-			return nil, err
-		}
-
-		if apiError.Er.Message != "" {
+		if err := json.Unmarshal(responseBody, &apiError); err == nil && apiError.Er.Message != "" {
 			return nil, fmt.Errorf(
 				"embedding request failed: status=%v code=%v type=%v message=%v",
 				response.StatusCode,
