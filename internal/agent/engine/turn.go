@@ -14,13 +14,15 @@ type Scope struct {
 
 // 一轮agent需要的输入
 type TurnRequest struct {
-	Scope        Scope
-	SystemPrompt string
-	Messages     []anthropic.MessageParam
-	Input        string
-	ToolSet      string
-	AllowedTools []string
-	OnText       func(string) error `json:"-"`
+	Scope Scope
+	// StaticSystemPrompt holds invariant instructions placed first to maximize prefix cache hits.
+	StaticSystemPrompt string
+	SystemPrompt       string
+	Messages           []anthropic.MessageParam
+	Input              string
+	ToolSet            string
+	AllowedTools       []string
+	OnText             func(string) error `json:"-"`
 	// Pure validation only. Never execute tools or mutate game state here.
 	ValidateText func(string) error `json:"-"`
 }

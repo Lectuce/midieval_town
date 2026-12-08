@@ -109,3 +109,49 @@ func TestAllowedToolsForNPCRoles(t *testing.T) {
 		t.Fatalf("unexpected guard tools: %v", guard)
 	}
 }
+
+func TestPromptStaticPrefixSharedAcrossCharactersAndActivities(t *testing.T) {
+	ctx := context.Background()
+	m := &recordingModel{response: "你好。"}
+	e, err := engine.New(m, engine.Config{Model: "test", MaxTokens: 200, MaxRounds: 1},
+		map[string][]anthropic.ToolUnionParam{"npc": {}, "negotiation_discussion": {}},
+		map[string]map[string]engine.ToolHandler{"npc": {}, "negotiation_discussion": {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &Agent{Engine: e}
+
+	if _, err := a.Reply(ctx, actor.NPC{WorldID: "w", ID: "merchant", Name: "马丁", CurrentActivity: "idle"}, actor.Player{ID: "player", Name: "亨利"}, nil, nil, ChatRequest{RequestID: "r1", Message: "你好"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	prefixMerchant := m.last.System[0].Text
+	if _, err := a.Reply(ctx, actor.NPC{WorldID: "w", ID: "blacksmith", Name: "罗兰", CurrentActivity: "attending_meeting"}, actor.Player{ID: "player", Name: "亨利"}, nil, nil, ChatRequest{RequestID: "r2", Message: "你好"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	prefixBlacksmith := m.last.System[0].Text
+	if len(m.last.System) != 2 || prefixMerchant == "" || prefixMerchant != prefixBlacksmith {
+		t.Fatalf("static prefix diverged across characters/activities: len=%d", len(m.last.System))
+	}
+
+	m.response = `{"action":"withdraw","speech":"这次先算了。","topic":"","reason":"","target":"","terms":null}`
+	longPersona := "马丁是个精明务实的商人。\n第二段闲聊人设不应该完整塞入协商JSON里，避免拖慢模型推理速度并增加无关输出。"
+	work := negotiation.DiscussionWork{
+		EventID: "ev1", Negotiation: negotiation.Negotiation{WorldID: "w", PlayerID: "player", ID: "n"},
+		Input: negotiation.DiscussionInput{
+			Kind:           negotiation.DiscussionReview,
+			ActorID:        "merchant",
+			AllowedActions: []string{"withdraw"},
+			Self:           &negotiation.DiscussionSelf{Name: "马丁", Persona: longPersona},
+		},
+	}
+	if _, err := a.RespondToDiscussion(ctx, work); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.last.System) != 2 || work.Input.Self.Persona != longPersona {
+		t.Fatalf("expected 2 system blocks and unmutated caller input")
+	}
+	rawMsg, _ := json.Marshal(m.last.Messages)
+	if strings.Contains(string(rawMsg), "第二段闲聊人设") {
+		t.Fatalf("long multi-paragraph persona was not compacted in discussion input: %s", string(rawMsg))
+	}
+}

@@ -20,8 +20,9 @@ type Config struct {
 	Routes           map[string]ModelRoute
 	AttemptTimeout   time.Duration
 	MaxModelCalls    int
-	CircuitFailures  int
-	CircuitCooldown  time.Duration
+	CircuitFailures   int
+	CircuitCooldown   time.Duration
+	EnablePromptCache bool
 }
 
 type ModelRoute struct {

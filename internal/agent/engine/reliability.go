@@ -47,6 +47,16 @@ type breakerState struct {
 	probing  bool
 }
 
+func (e *Engine) canTryModel(name string) bool {
+	e.breakerMu.Lock()
+	defer e.breakerMu.Unlock()
+	b := e.breakers[name]
+	if b.until.IsZero() {
+		return true
+	}
+	return !time.Now().Before(b.until) && !b.probing
+}
+
 func (e *Engine) allowModel(name string) bool {
 	e.breakerMu.Lock()
 	defer e.breakerMu.Unlock()
@@ -273,6 +283,13 @@ func (e *Engine) generate(ctx context.Context, req TurnRequest, p anthropic.Mess
 			}
 			if !retry || attempt == e.config.MaxModelRetries {
 				break
+			}
+			// Avoid burning the rest of a bounded turn retrying a timed-out primary when
+			// a healthy fallback still has time to run.
+			if code == "timeout" && index+1 < len(names) && e.config.AttemptTimeout > 0 && e.canTryModel(names[index+1]) {
+				if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < 2*e.config.AttemptTimeout {
+					break
+				}
 			}
 			timer := time.NewTimer(e.config.RetryBaseDelay * time.Duration(1<<attempt))
 			select {

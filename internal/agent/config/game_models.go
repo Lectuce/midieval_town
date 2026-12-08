@@ -16,6 +16,9 @@ func GameEngineConfig(tasks []string, maxTokens int64, maxRounds int, timeout ti
 	c := engine.Config{Model: strings.TrimSpace(os.Getenv("MODEL")), MaxTokens: maxTokens, MaxRounds: maxRounds, TurnTimeout: timeout,
 		AttemptTimeout: 8 * time.Second, MaxModelRetries: 1, MaxModelCalls: maxRounds + 2,
 		CircuitFailures: 3, CircuitCooldown: 30 * time.Second, Routes: map[string]engine.ModelRoute{}}
+	if raw := strings.TrimSpace(os.Getenv("PROMPT_CACHE_CONTROL")); strings.EqualFold(raw, "true") || raw == "1" {
+		c.EnablePromptCache = true
+	}
 	if raw := strings.TrimSpace(os.Getenv("MODEL_ATTEMPT_TIMEOUT")); raw != "" {
 		d, err := time.ParseDuration(raw)
 		if err != nil || d < time.Second || d > 20*time.Second {

@@ -258,3 +258,52 @@ func TestAuthenticationFailureDoesNotEventuallyTriggerFallback(t *testing.T) {
 		t.Fatal("auth failures caused fallback", m.calls)
 	}
 }
+
+func TestStaticPrefixOrderingAndPromptCacheControl(t *testing.T) {
+	var captured anthropic.MessageNewParams
+	m := &policyModel{fn: func(_ context.Context, p anthropic.MessageNewParams, _ func(string) error) (*anthropic.Message, error) {
+		captured = p
+		return good(t), nil
+	}}
+	req := TurnRequest{StaticSystemPrompt: "STATIC_RULES", SystemPrompt: "DYNAMIC_CTX", Input: "你好", ToolSet: "npc"}
+
+	eDefault := policyEngine(t, m, nil)
+	if _, err := eDefault.RunTurn(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if len(captured.System) != 2 || captured.System[0].Text != "STATIC_RULES" || captured.System[1].Text != "DYNAMIC_CTX" {
+		t.Fatalf("unexpected system block order: %+v", captured.System)
+	}
+	if string(captured.System[0].CacheControl.Type) != "" {
+		t.Fatalf("unexpected cache_control when disabled: %+v", captured.System[0].CacheControl)
+	}
+
+	eCached := policyEngine(t, m, func(c *Config) { c.EnablePromptCache = true })
+	if _, err := eCached.RunTurn(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if string(captured.System[0].CacheControl.Type) != "ephemeral" || string(captured.System[1].CacheControl.Type) != "" {
+		t.Fatalf("cache_control mismatch: %+v", captured.System)
+	}
+}
+
+func TestTimeoutSwitchesDirectlyToFallbackWhenRemainingTurnTimeIsTight(t *testing.T) {
+	m := &policyModel{fn: func(ctx context.Context, p anthropic.MessageNewParams, _ func(string) error) (*anthropic.Message, error) {
+		if string(p.Model) == "backup" {
+			return good(t), nil
+		}
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}}
+	e := policyEngine(t, m, func(c *Config) {
+		c.AttemptTimeout = 28 * time.Millisecond
+		c.TurnTimeout = 60 * time.Millisecond
+	})
+	res, err := e.RunTurn(context.Background(), policyRequest())
+	if err != nil || res.Text != "你好。" {
+		t.Fatalf("expected immediate fallback recovery, got res=%+v err=%v", res, err)
+	}
+	if strings.Join(m.calls, ",") != "small,backup" {
+		t.Fatalf("expected direct switch after tight timeout, got calls=%v", m.calls)
+	}
+}

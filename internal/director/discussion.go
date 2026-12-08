@@ -35,7 +35,7 @@ func (s *Service) PlanDiscussion(
 			SessionID: w.Negotiation.ID,
 			TurnID:    w.EventID,
 		},
-		SystemPrompt: `
+		StaticSystemPrompt: `
 		你负责组织马丁与罗兰的维修交涉。
 		所有面向角色的 question 以及 reason、purpose 使用简体中文，称呼马丁、罗兰，不输出英文角色编号。
 		只有真实分歧或需要继续组织的澄清出现时，系统才调用你。
