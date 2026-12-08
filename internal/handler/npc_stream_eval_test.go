@@ -151,20 +151,24 @@ func TestSSEStreamFaultInjectionEval(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Deterministic distribution across 100 turns:
-	// 65 normal, 15 transient 429/503 pre-text, 10 timeout/invalid-output pre-text, 10 mid-stream EOF.
+	// Deterministic distribution across 300 turns (or 100 in -short):
+	// 65% normal, 15% transient 429/503 pre-text, 10% timeout/invalid-output pre-text, 10% mid-stream EOF.
+	scale := 3
+	if testing.Short() {
+		scale = 1
+	}
 	rng := rand.New(rand.NewSource(20261208))
-	kinds := make([]string, 0, 100)
-	for i := 0; i < 65; i++ {
+	kinds := make([]string, 0, 100*scale)
+	for i := 0; i < 65*scale; i++ {
 		kinds = append(kinds, "normal")
 	}
-	for i := 0; i < 15; i++ {
+	for i := 0; i < 15*scale; i++ {
 		kinds = append(kinds, "transient_pretext")
 	}
-	for i := 0; i < 10; i++ {
+	for i := 0; i < 10*scale; i++ {
 		kinds = append(kinds, "timeout_invalid_pretext")
 	}
-	for i := 0; i < 10; i++ {
+	for i := 0; i < 10*scale; i++ {
 		kinds = append(kinds, "midstream_eof")
 	}
 	rng.Shuffle(len(kinds), func(i, j int) { kinds[i], kinds[j] = kinds[j], kinds[i] })
@@ -307,8 +311,10 @@ func TestSSEStreamFaultInjectionEval(t *testing.T) {
 			}
 		}
 
-		// Allow circuit breaker cooldown to reset between independent fault scenarios when needed.
-		time.Sleep(22 * time.Millisecond)
+		// Allow circuit breaker cooldown to reset after fault scenarios without delaying normal turns.
+		if kind != "normal" {
+			time.Sleep(22 * time.Millisecond)
+		}
 	}
 
 	// Single-player overlap checks: rate-limit, double-click busy gate, idempotent replay, incomplete retry block.

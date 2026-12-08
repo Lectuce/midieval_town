@@ -153,7 +153,12 @@ func seedScaleMemoryDB(t *testing.T, totalRows int) *sql.DB {
 
 func TestMemoryScaleDegradationAndOutboxEval(t *testing.T) {
 	ctx := context.Background()
-	const corpusSize = 600
+	corpusSize := 1200
+	queryScale := 3
+	if testing.Short() {
+		corpusSize = 600
+		queryScale = 1
+	}
 	db := seedScaleMemoryDB(t, corpusSize)
 
 	// 1. Project all 600 dialogue turns in production batches (64/batch per source).
@@ -243,11 +248,12 @@ func TestMemoryScaleDegradationAndOutboxEval(t *testing.T) {
 	var recoveredCount int
 	_ = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM game_memories WHERE indexed_key='eval-key-v1'`).Scan(&recoveredCount)
 
-	// 3. Measure 100 pure SQLite Recent fallback queries across 600+ rows.
+	// 3. Measure 300 pure SQLite Recent fallback queries across 2400+ rows (100 in -short).
+	recentCount := 100 * queryScale
 	merchantScope := Scope{WorldID: "w", PlayerID: "player", Kind: "npc", OwnerID: "merchant"}
-	sqliteSamplesMs := make([]float64, 0, 100)
+	sqliteSamplesMs := make([]float64, 0, recentCount)
 	var sqliteTotal time.Duration
-	for i := 0; i < 100; i++ {
+	for i := 0; i < recentCount; i++ {
 		t0 := time.Now()
 		entries, err := Recent(ctx, db, merchantScope, 0, 6)
 		elapsed := time.Since(t0)
@@ -259,7 +265,10 @@ func TestMemoryScaleDegradationAndOutboxEval(t *testing.T) {
 		sqliteSamplesMs = append(sqliteSamplesMs, dt)
 	}
 
-	// 4. Measure 100 Recall queries with 20% injected vector failures (15 connection errors + 5 real 3s timeout cutoffs).
+	// 4. Measure 300 Recall queries with 20% injected vector failures (45 connection errors + 15 real 3s timeout cutoffs).
+	healthyTarget := 80 * queryScale
+	connErrTarget := 15 * queryScale
+	timeoutTarget := 5 * queryScale
 	var modeErr atomic.Int32 // 0=ok, 1=conn_err, 2=timeout_hang
 	idx.searchFail = func(searchCtx context.Context) error {
 		switch modeErr.Load() {
@@ -286,9 +295,9 @@ func TestMemoryScaleDegradationAndOutboxEval(t *testing.T) {
 		timeoutMs     []float64
 	)
 
-	// 80 healthy semantic recalls (with unauthorized leak ID injected by VectorIndex -> filtered by SQLite recheck).
+	// Healthy semantic recalls (with unauthorized leak ID injected by VectorIndex -> filtered by SQLite recheck).
 	modeErr.Store(0)
-	for i := 0; i < 80; i++ {
+	for i := 0; i < healthyTarget; i++ {
 		t0 := time.Now()
 		res, err := svc.Recall(ctx, merchantScope, fmt.Sprintf("货车维修报价 %d", i), 6)
 		dt := float64(time.Since(t0).Microseconds()) / 1000.0
@@ -305,10 +314,10 @@ func TestMemoryScaleDegradationAndOutboxEval(t *testing.T) {
 		healthyMs = append(healthyMs, dt)
 	}
 
-	// 15 immediate vector/embedding connection errors -> fallback to SQLite "recent".
+	// Immediate vector/embedding connection errors -> fallback to SQLite "recent".
 	modeErr.Store(1)
 	var connErrTotal time.Duration
-	for i := 0; i < 15; i++ {
+	for i := 0; i < connErrTarget; i++ {
 		t0 := time.Now()
 		res, err := svc.Recall(ctx, merchantScope, "备用降级查询", 6)
 		elapsed := time.Since(t0)
@@ -321,11 +330,11 @@ func TestMemoryScaleDegradationAndOutboxEval(t *testing.T) {
 		connErrMs = append(connErrMs, dt)
 	}
 
-	// 5 real 3s timeout cutoffs run concurrently (wall clock ~3s) -> fallback to SQLite "recent".
+	// Real 3s timeout cutoffs run concurrently (wall clock ~3s) -> fallback to SQLite "recent".
 	modeErr.Store(2)
 	var wg sync.WaitGroup
 	var mu sync.Mutex
-	for i := 0; i < 5; i++ {
+	for i := 0; i < timeoutTarget; i++ {
 		wg.Add(1)
 		go func(q int) {
 			defer wg.Done()
@@ -349,12 +358,12 @@ func TestMemoryScaleDegradationAndOutboxEval(t *testing.T) {
 	sort.Float64s(connErrMs)
 	sort.Float64s(timeoutMs)
 
-	sqliteAvgMs := float64(sqliteTotal.Microseconds()) / 1000.0 / 100.0
-	connErrAvgMs := float64(connErrTotal.Microseconds()) / 1000.0 / 15.0
-	t.Logf("RESUME_METRICS_MEMORY corpus_turns=%d projected=%d project_batches=%d project_ms=%.2f sqlite_recent_avg_ms=%.3f sqlite_recent_p95_ms=%.2f semantic_recheck_p50_ms=%.2f semantic_recheck_p95_ms=%.2f conn_fallback_avg_ms=%.3f timeout_cutoff_p50_ms=%.2f queries=%d semantic_ok=%d fallback_ok=%d leak_filtered=%d/80 outbox_deferred=%d outbox_recovered=%d",
+	sqliteAvgMs := float64(sqliteTotal.Microseconds()) / 1000.0 / float64(recentCount)
+	connErrAvgMs := float64(connErrTotal.Microseconds()) / 1000.0 / float64(connErrTarget)
+	t.Logf("RESUME_METRICS_MEMORY corpus_turns=%d projected=%d project_batches=%d project_ms=%.2f sqlite_recent_avg_ms=%.3f sqlite_recent_p95_ms=%.2f semantic_recheck_p50_ms=%.2f semantic_recheck_p95_ms=%.2f conn_fallback_avg_ms=%.3f timeout_cutoff_p50_ms=%.2f queries=%d semantic_ok=%d fallback_ok=%d leak_filtered=%d/%d outbox_deferred=%d outbox_recovered=%d",
 		corpusSize, totalMemories, batches, projElapsedMs,
 		sqliteAvgMs, percentileMs(sqliteSamplesMs, 0.95),
 		percentileMs(healthyMs, 0.50), percentileMs(healthyMs, 0.95),
 		connErrAvgMs, percentileMs(timeoutMs, 0.50),
-		semanticCount+fallbackCount, semanticCount, fallbackCount, leakBlocked, deferredPass1, recoveredCount)
+		semanticCount+fallbackCount, semanticCount, fallbackCount, leakBlocked, healthyTarget, deferredPass1, recoveredCount)
 }

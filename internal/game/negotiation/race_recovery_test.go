@@ -57,6 +57,10 @@ func openRaceDB(t *testing.T, id string) (*sql.DB, string) {
 
 func TestSinglePlayerRaceAndCrashRecoveryEval(t *testing.T) {
 	ctx := context.Background()
+	scale := 3
+	if testing.Short() {
+		scale = 1
+	}
 
 	var (
 		staleBlocked         int
@@ -66,8 +70,8 @@ func TestSinglePlayerRaceAndCrashRecoveryEval(t *testing.T) {
 		unexpectedDeductions int
 	)
 
-	// A. 20 rounds: foreground player updates RepairNeed while background Director/NPC is thinking.
-	for i := 0; i < 20; i++ {
+	// A. 60 rounds (20 in -short): foreground player updates RepairNeed while background Director/NPC is thinking.
+	for i := 0; i < 20*scale; i++ {
 		db, _ := openRaceDB(t, "stale")
 		w := claimDiscussionTest(t, db, DiscussionReview)
 		finishDiscussionTest(t, db, w, DiscussionDecision{Action: "request_change", Speech: "有点贵", Topic: "price", Reason: "想省钱"})
@@ -92,8 +96,8 @@ func TestSinglePlayerRaceAndCrashRecoveryEval(t *testing.T) {
 		db.Close()
 	}
 
-	// B. 15 rounds: duplicate FinishDiscussion + overlapping ProcessRepairExecution triggers.
-	for i := 0; i < 15; i++ {
+	// B. 45 rounds (15 in -short): duplicate FinishDiscussion + overlapping ProcessRepairExecution triggers.
+	for i := 0; i < 15*scale; i++ {
 		db, _ := openRaceDB(t, "dup")
 		w := claimDiscussionTest(t, db, DiscussionReview)
 		d := DiscussionDecision{Action: "accept_proposal", Speech: "同意"}
@@ -123,8 +127,8 @@ func TestSinglePlayerRaceAndCrashRecoveryEval(t *testing.T) {
 		db.Close()
 	}
 
-	// C1. 10 rounds: crash mid-LLM turn ('processing') -> RecoverDiscussions safely stops without auto-replaying or charging.
-	for i := 0; i < 10; i++ {
+	// C1. 30 rounds (10 in -short): crash mid-LLM turn ('processing') -> RecoverDiscussions safely stops without auto-replaying or charging.
+	for i := 0; i < 10*scale; i++ {
 		db, path := openRaceDB(t, "crash_midturn")
 		if _, err := ClaimDiscussion(ctx, db); err != nil {
 			db.Close()
@@ -153,8 +157,8 @@ func TestSinglePlayerRaceAndCrashRecoveryEval(t *testing.T) {
 		db.Close()
 	}
 
-	// C2. 10 rounds: crash after both-side agreement before repair execution -> RecoverRepairExecutions resumes and executes once.
-	for i := 0; i < 10; i++ {
+	// C2. 30 rounds (10 in -short): crash after both-side agreement before repair execution -> RecoverRepairExecutions resumes and executes once.
+	for i := 0; i < 10*scale; i++ {
 		db, path := openRaceDB(t, "crash_agreed")
 		w := claimDiscussionTest(t, db, DiscussionReview)
 		finishDiscussionTest(t, db, w, DiscussionDecision{Action: "accept_proposal", Speech: "双方确认"})
