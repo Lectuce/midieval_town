@@ -8,7 +8,13 @@ import (
 	"log"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
+)
+
+const (
+	defaultRecallFailureThreshold = 3
+	defaultRecallCooldown         = 45 * time.Second
 )
 
 type Embedder interface {
@@ -25,11 +31,73 @@ type VectorIndex interface {
 }
 
 type Service struct {
-	DB             *sql.DB
-	Embedder       Embedder
-	Index          VectorIndex
-	IndexKey       string
-	LastIndexError string
+	DB                     *sql.DB
+	Embedder               Embedder
+	Index                  VectorIndex
+	IndexKey               string
+	LastIndexError         string
+	RecallFailureThreshold int
+	RecallCooldown         time.Duration
+
+	recallMu               sync.Mutex
+	recallConsecutiveFails int
+	recallOpenUntil        time.Time
+	recallProbing          bool
+}
+
+func (s *Service) allowVectorRecall() (allowed bool, isProbe bool) {
+	s.recallMu.Lock()
+	defer s.recallMu.Unlock()
+	if s.recallOpenUntil.IsZero() {
+		return true, false
+	}
+	if time.Now().Before(s.recallOpenUntil) || s.recallProbing {
+		return false, false
+	}
+	s.recallProbing = true
+	return true, true
+}
+
+func (s *Service) releaseRecallProbe(isProbe bool) {
+	if !isProbe {
+		return
+	}
+	s.recallMu.Lock()
+	s.recallProbing = false
+	s.recallMu.Unlock()
+}
+
+func (s *Service) recordVectorRecall(err error, isProbe bool) {
+	s.recallMu.Lock()
+	defer s.recallMu.Unlock()
+	if isProbe {
+		s.recallProbing = false
+	}
+	if err == nil {
+		s.recallConsecutiveFails = 0
+		s.recallOpenUntil = time.Time{}
+		return
+	}
+	s.recallConsecutiveFails++
+	thresh := s.RecallFailureThreshold
+	if thresh <= 0 {
+		thresh = defaultRecallFailureThreshold
+	}
+	cooldown := s.RecallCooldown
+	if cooldown <= 0 {
+		cooldown = defaultRecallCooldown
+	}
+	if isProbe || s.recallConsecutiveFails >= thresh {
+		s.recallOpenUntil = time.Now().Add(cooldown)
+	}
+}
+
+func (s *Service) resetRecallBreaker() {
+	s.recallMu.Lock()
+	s.recallConsecutiveFails = 0
+	s.recallOpenUntil = time.Time{}
+	s.recallProbing = false
+	s.recallMu.Unlock()
 }
 
 type Result struct {
@@ -45,34 +113,41 @@ func (s *Service) Recall(ctx context.Context, scope Scope, query string, limit i
 		limit = 6
 	}
 	if query != "" && s.Index != nil && s.Embedder != nil {
-		// One shared deadline bounds both external calls. Failure falls back to
-		// SQLite without making an otherwise healthy chat fail.
-		searchCtx, cancel := context.WithTimeout(ctx, 3000*time.Millisecond)
-		vec, err := s.Embedder.EmbedQuery(query, searchCtx)
-		var ids []int64
-		if err == nil {
-			ids, err = s.Index.Search(searchCtx, scope, vec, limit)
-		}
-		cancel()
-		if err == nil {
-			entries := make([]Entry, 0, limit)
-			seen := map[int64]bool{}
-			for _, id := range ids {
-				if seen[id] || len(entries) >= limit {
-					continue
-				}
-				seen[id] = true
-				e, loadErr := scanEntry(s.DB.QueryRowContext(ctx, `SELECT `+columns+` FROM game_memories WHERE id=? AND world_id=? AND player_id=? AND owner_kind=? AND owner_id=?`, id, scope.WorldID, scope.PlayerID, scope.Kind, scope.OwnerID))
-				if loadErr == sql.ErrNoRows {
-					continue
-				}
-				if loadErr != nil {
-					return Result{}, loadErr
-				}
-				entries = append(entries, e)
+		if allowed, isProbe := s.allowVectorRecall(); allowed {
+			// One shared deadline bounds both external calls. Repeated failures open
+			// a cooldown breaker so healthy chat does not wait 3s on every turn.
+			searchCtx, cancel := context.WithTimeout(ctx, 3000*time.Millisecond)
+			vec, err := s.Embedder.EmbedQuery(query, searchCtx)
+			var ids []int64
+			if err == nil {
+				ids, err = s.Index.Search(searchCtx, scope, vec, limit)
 			}
-			if len(entries) > 0 {
-				return Result{Entries: entries, Mode: "semantic"}, nil
+			cancel()
+			if ctx.Err() == nil {
+				s.recordVectorRecall(err, isProbe)
+			} else {
+				s.releaseRecallProbe(isProbe)
+			}
+			if err == nil {
+				entries := make([]Entry, 0, limit)
+				seen := map[int64]bool{}
+				for _, id := range ids {
+					if seen[id] || len(entries) >= limit {
+						continue
+					}
+					seen[id] = true
+					e, loadErr := scanEntry(s.DB.QueryRowContext(ctx, `SELECT `+columns+` FROM game_memories WHERE id=? AND world_id=? AND player_id=? AND owner_kind=? AND owner_id=?`, id, scope.WorldID, scope.PlayerID, scope.Kind, scope.OwnerID))
+					if loadErr == sql.ErrNoRows {
+						continue
+					}
+					if loadErr != nil {
+						return Result{}, loadErr
+					}
+					entries = append(entries, e)
+				}
+				if len(entries) > 0 {
+					return Result{Entries: entries, Mode: "semantic"}, nil
+				}
 			}
 		}
 	}

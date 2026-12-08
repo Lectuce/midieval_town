@@ -257,6 +257,29 @@ func (s *DialogueService) Chat(
 		history = append(history, turns[i]...)
 	}
 
+	var (
+		memWG         sync.WaitGroup
+		prefetchedMem string
+		hasPrefetch   bool
+	)
+	memCtx, memCancel := context.WithCancel(ctx)
+	defer func() {
+		memCancel()
+		memWG.Wait()
+	}()
+	if s.agent.Memory != nil {
+		hasPrefetch = true
+		memQuery := req.Message
+		if ClassifyChatTier(req.Message, history) == ChatTierLight {
+			memQuery = ""
+		}
+		memWG.Add(1)
+		go func() {
+			defer memWG.Done()
+			prefetchedMem = s.agent.memoryPrompt(memCtx, character.WorldID, player.ID, character.ID, memQuery)
+		}()
+	}
+
 	facts, err := actor.GetKnownFacts(ctx, s.db, character.WorldID, character.ID)
 	if err != nil {
 		return ChatResponse{}, fmt.Errorf(
@@ -284,7 +307,13 @@ func (s *DialogueService) Chat(
 		return ChatResponse{}, err
 	}
 
-	result, err := s.agent.Reply(ctx, character, player, facts, history, req, onText)
+	memWG.Wait()
+	var memPtr *string
+	if hasPrefetch {
+		memPtr = &prefetchedMem
+	}
+
+	result, err := s.agent.ReplyWithMemories(ctx, character, player, facts, history, req, memPtr, onText)
 	if err != nil {
 		return ChatResponse{}, fmt.Errorf("NPC reply: %w", err)
 	}

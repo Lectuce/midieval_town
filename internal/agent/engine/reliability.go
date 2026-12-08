@@ -47,40 +47,143 @@ type breakerState struct {
 	probing  bool
 }
 
-func (e *Engine) promptCacheEnabled() bool {
+func (e *Engine) capabilitiesForModel(task, modelName string, isPrimary bool) ProviderCapabilities {
+	cap := e.config.DefaultCapabilities
+	if e.config.EnablePromptCache {
+		cap.SupportsExplicitCache = true
+	}
+	if r, ok := e.config.Routes[task]; ok {
+		if isPrimary && r.Capabilities != nil {
+			cap = *r.Capabilities
+		} else if !isPrimary && r.FallbackCapabilities != nil {
+			cap = *r.FallbackCapabilities
+		}
+	}
 	e.breakerMu.Lock()
-	defer e.breakerMu.Unlock()
-	return e.config.EnablePromptCache && !e.cacheControlRejected
+	rej := e.rejectedCaps[modelName]
+	e.breakerMu.Unlock()
+	if rej.explicitCache {
+		cap.SupportsExplicitCache = false
+	}
+	if rej.forcedToolChoice {
+		cap.SupportsForcedToolChoice = false
+	}
+	if rej.outputSchema {
+		cap.SupportsOutputSchema = false
+	}
+	return cap
 }
 
-func (e *Engine) rejectPromptCache() {
+func (e *Engine) rejectCapability(modelName, capName string) bool {
 	e.breakerMu.Lock()
 	defer e.breakerMu.Unlock()
-	e.cacheControlRejected = true
+	rej := e.rejectedCaps[modelName]
+	changed := false
+	switch capName {
+	case "cache_control":
+		if !rej.explicitCache {
+			rej.explicitCache = true
+			changed = true
+		}
+	case "tool_choice":
+		if !rej.forcedToolChoice {
+			rej.forcedToolChoice = true
+			changed = true
+		}
+	case "output_config":
+		if !rej.outputSchema {
+			rej.outputSchema = true
+			changed = true
+		}
+	}
+	e.rejectedCaps[modelName] = rej
+	return changed
 }
 
-func stripCacheControl(p anthropic.MessageNewParams) anthropic.MessageNewParams {
-	if len(p.System) > 0 {
-		sys := make([]anthropic.TextBlockParam, len(p.System))
-		copy(sys, p.System)
-		for i := range sys {
-			sys[i].CacheControl = anthropic.CacheControlEphemeralParam{}
+func buildStructuredTool(spec *StructuredOutputSpec) anthropic.ToolParam {
+	var props any
+	var reqFields []string
+	var extras map[string]any
+	if spec.Schema != nil {
+		if p, ok := spec.Schema["properties"]; ok {
+			props = p
+		}
+		if r, ok := spec.Schema["required"].([]string); ok {
+			reqFields = r
+		}
+		if ap, ok := spec.Schema["additionalProperties"]; ok {
+			extras = map[string]any{"additionalProperties": ap}
+		}
+	}
+	return anthropic.ToolParam{
+		Name:        spec.ToolName,
+		Description: anthropic.String(spec.Description),
+		InputSchema: anthropic.ToolInputSchemaParam{
+			Properties:  props,
+			Required:    reqFields,
+			ExtraFields: extras,
+		},
+	}
+}
+
+func applyCapabilities(base anthropic.MessageNewParams, req TurnRequest, cap ProviderCapabilities) anthropic.MessageNewParams {
+	p := base
+	if len(base.System) > 0 {
+		sys := make([]anthropic.TextBlockParam, len(base.System))
+		copy(sys, base.System)
+		if cap.SupportsExplicitCache && req.StaticSystemPrompt != "" {
+			sys[0].CacheControl = anthropic.NewCacheControlEphemeralParam()
+		} else {
+			sys[0].CacheControl = anthropic.CacheControlEphemeralParam{}
 		}
 		p.System = sys
 	}
-	if len(p.Tools) > 0 {
-		tools := make([]anthropic.ToolUnionParam, len(p.Tools))
-		copy(tools, p.Tools)
-		for i := range tools {
-			if tools[i].OfTool != nil {
-				t := *tools[i].OfTool
-				t.CacheControl = anthropic.CacheControlEphemeralParam{}
-				tools[i].OfTool = &t
+	if len(base.Tools) > 0 {
+		tools := make([]anthropic.ToolUnionParam, len(base.Tools))
+		copy(tools, base.Tools)
+		if cap.SupportsExplicitCache {
+			if last := tools[len(tools)-1].OfTool; last != nil {
+				copied := *last
+				copied.CacheControl = anthropic.NewCacheControlEphemeralParam()
+				tools[len(tools)-1].OfTool = &copied
 			}
 		}
 		p.Tools = tools
 	}
+	if req.StructuredOutput != nil && len(p.Tools) == 0 {
+		if cap.SupportsForcedToolChoice && req.StructuredOutput.ToolName != "" {
+			tool := buildStructuredTool(req.StructuredOutput)
+			if cap.SupportsExplicitCache {
+				tool.CacheControl = anthropic.NewCacheControlEphemeralParam()
+			}
+			p.Tools = []anthropic.ToolUnionParam{{OfTool: &tool}}
+			p.ToolChoice = anthropic.ToolChoiceUnionParam{
+				OfTool: &anthropic.ToolChoiceToolParam{
+					Name:                   req.StructuredOutput.ToolName,
+					DisableParallelToolUse: anthropic.Bool(true),
+				},
+			}
+		} else if cap.SupportsOutputSchema && len(req.StructuredOutput.Schema) > 0 {
+			p.OutputConfig = anthropic.OutputConfigParam{
+				Format: anthropic.JSONOutputFormatParam{
+					Schema: req.StructuredOutput.Schema,
+				},
+			}
+		}
+	}
 	return p
+}
+
+func extractStructuredToolText(r *anthropic.Message, spec *StructuredOutputSpec) (string, bool) {
+	if r == nil || spec == nil || r.StopReason != anthropic.StopReasonToolUse {
+		return "", false
+	}
+	for _, b := range r.Content {
+		if b.Type == "tool_use" && b.Name == spec.ToolName {
+			return strings.TrimSpace(string(b.Input)), true
+		}
+	}
+	return "", false
 }
 
 func hasCacheControl(p anthropic.MessageNewParams) bool {
@@ -97,18 +200,25 @@ func hasCacheControl(p anthropic.MessageNewParams) bool {
 	return false
 }
 
-func isCacheControlUnsupportedError(err error) bool {
+func classifyUnsupportedCapability(err error, p anthropic.MessageNewParams) string {
 	var api *anthropic.Error
 	if !errors.As(err, &api) || api.StatusCode != 400 {
-		return false
+		return ""
 	}
-	if strings.Contains(strings.ToLower(api.RawJSON()), "cache_control") {
-		return true
-	}
+	body := strings.ToLower(api.RawJSON())
 	if api.Request != nil && api.Response != nil {
-		return strings.Contains(strings.ToLower(api.Error()), "cache_control")
+		body += " " + strings.ToLower(api.Error())
 	}
-	return false
+	if hasCacheControl(p) && strings.Contains(body, "cache_control") {
+		return "cache_control"
+	}
+	if p.ToolChoice.OfTool != nil && strings.Contains(body, "tool_choice") {
+		return "tool_choice"
+	}
+	if len(p.OutputConfig.Format.Schema) > 0 && (strings.Contains(body, "output_config") || strings.Contains(body, "json_schema") || strings.Contains(body, "response_format")) {
+		return "output_config"
+	}
+	return ""
 }
 
 func (e *Engine) canTryModel(name string) bool {
@@ -222,7 +332,7 @@ func responseText(r *anthropic.Message) string {
 	return strings.Join(parts, "\n")
 }
 
-func (e *Engine) generate(ctx context.Context, req TurnRequest, p anthropic.MessageNewParams, b *turnBudget) (*anthropic.Message, error) {
+func (e *Engine) generate(ctx context.Context, req TurnRequest, baseParams anthropic.MessageNewParams, b *turnBudget) (*anthropic.Message, error) {
 	route := ModelRoute{Model: e.config.Model, Fallback: e.config.FallbackModel}
 	if r, ok := e.config.Routes[req.ToolSet]; ok {
 		route = r
@@ -259,6 +369,7 @@ func (e *Engine) generate(ctx context.Context, req TurnRequest, p anthropic.Mess
 				cancel()
 				callCtx, cancel = context.WithTimeout(ctx, e.config.AttemptTimeout)
 			}
+			p := applyCapabilities(baseParams, req, e.capabilitiesForModel(req.ToolSet, name, index == 0))
 			p.Model = name
 			started := time.Now()
 			var result *anthropic.Message
@@ -284,18 +395,37 @@ func (e *Engine) generate(ctx context.Context, req TurnRequest, p anthropic.Mess
 				err = callCtx.Err()
 			}
 			cancel()
-			if err != nil && isCacheControlUnsupportedError(err) && hasCacheControl(p) {
-				e.rejectPromptCache()
-				p = stripCacheControl(p)
-				if b.calls > 0 {
-					b.calls--
+			if err != nil {
+				if capName := classifyUnsupportedCapability(err, p); capName != "" && e.rejectCapability(name, capName) {
+					if b.calls > 0 {
+						b.calls--
+					}
+					attempt--
+					continue
 				}
-				attempt--
-				continue
 			}
 			if err == nil {
 				if result == nil {
 					err = invalidOutput{}
+				} else if req.StructuredOutput != nil {
+					if text, ok := extractStructuredToolText(result, req.StructuredOutput); ok {
+						if req.ValidateText != nil {
+							if validationErr := req.ValidateText(text); validationErr != nil {
+								err = invalidOutput{cause: validationErr}
+							}
+						}
+					} else if result.StopReason == anthropic.StopReasonEndTurn {
+						text := responseText(result)
+						if text == "" {
+							err = invalidOutput{}
+						} else if req.ValidateText != nil {
+							if validationErr := req.ValidateText(text); validationErr != nil {
+								err = invalidOutput{cause: validationErr}
+							}
+						}
+					} else {
+						err = invalidOutput{}
+					}
 				} else if result.StopReason != anthropic.StopReasonToolUse {
 					text := responseText(result)
 					if result.StopReason != anthropic.StopReasonEndTurn || text == "" {
@@ -318,15 +448,6 @@ func (e *Engine) generate(ctx context.Context, req TurnRequest, p anthropic.Mess
 						err = invalidOutput{}
 					}
 				}
-			}
-			if err != nil && isCacheControlUnsupportedError(err) && hasCacheControl(p) {
-				e.rejectPromptCache()
-				p = stripCacheControl(p)
-				if b.calls > 0 {
-					b.calls--
-				}
-				attempt--
-				continue
 			}
 			if err == nil {
 				e.recordModel(name, false)

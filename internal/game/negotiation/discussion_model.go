@@ -83,8 +83,68 @@ type DiscussionLine struct {
 	Reason         string               `json:"reason,omitempty"`
 }
 
+type ScenarioPolicy struct {
+	SceneTitle       string            `json:"scene_title,omitempty"`
+	Participants     map[string]string `json:"participants,omitempty"`
+	WorkerID         string            `json:"worker_id,omitempty"`
+	AllowedTopics    []string          `json:"allowed_topics,omitempty"`
+	GoalDescriptions map[string]string `json:"goal_descriptions,omitempty"`
+}
+
+func DefaultRepairScenarioPolicy() ScenarioPolicy {
+	return ScenarioPolicy{
+		SceneTitle: "铁匠铺货车维修交涉",
+		Participants: map[string]string{
+			"merchant":   "马丁",
+			"blacksmith": "罗兰",
+		},
+		WorkerID:      "blacksmith",
+		AllowedTopics: []string{"price", "materials", "duration"},
+		GoalDescriptions: map[string]string{
+			"deadline":       "向付款方确认最晚用车或到货期限（topic=duration）",
+			"payment":        "向付款方确认费用预算或付款偏好（topic=price）",
+			"repair_options": "向维修方了解合法可行修法或工时材料取舍（topic=duration或materials）",
+			"revised_terms":  "请求维修方根据已公开条件考虑另一份报价（仅在有新信息时使用）",
+		},
+	}
+}
+
+// CompactDiscussionHistory retains the recent sliding window plus any lines that
+// anchor source/dispute events or carry disclosed conditions, preventing unbounded
+// prompt growth over multi-round negotiations.
+func CompactDiscussionHistory(history []DiscussionLine, sourceEventID, disputeEventID string, window int) []DiscussionLine {
+	if window <= 0 {
+		window = 4
+	}
+	if len(history) <= window {
+		return history
+	}
+	cutoff := len(history) - window
+	out := make([]DiscussionLine, 0, window+2)
+	for i, line := range history {
+		keep := i >= cutoff ||
+			(line.EventID != "" && (line.EventID == sourceEventID || line.EventID == disputeEventID)) ||
+			len(line.Conditions) > 0
+		if keep {
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+func CompactPreviousRequests(reqs []DiscussionRequest, max int) []DiscussionRequest {
+	if max <= 0 {
+		max = 4
+	}
+	if len(reqs) <= max {
+		return reqs
+	}
+	return reqs[len(reqs)-max:]
+}
+
 type DiscussionInput struct {
 	Autonomous         bool                    `json:"autonomous"`
+	Policy             *ScenarioPolicy         `json:"policy,omitempty"`
 	SourceEventID      string                  `json:"source_event_id"`
 	DisputeEventID     string                  `json:"dispute_event_id"`
 	InformationVersion string                  `json:"information_version"`
@@ -189,8 +249,31 @@ func discussionTextOK(text string) bool {
 		utf8.RuneCountInString(text) <= 256
 }
 
-func discussionTopicOK(topic string) bool {
+func discussionTopicOK(input DiscussionInput, topic string) bool {
+	if input.Policy != nil && len(input.Policy.AllowedTopics) > 0 {
+		for _, allowed := range input.Policy.AllowedTopics {
+			if topic == allowed {
+				return true
+			}
+		}
+		return false
+	}
 	return topic == "price" || topic == "materials" || topic == "duration"
+}
+
+func discussionTargetOK(input DiscussionInput, target string) bool {
+	if input.Policy != nil && len(input.Policy.Participants) > 0 {
+		_, ok := input.Policy.Participants[target]
+		return ok
+	}
+	return target == "merchant" || target == "blacksmith"
+}
+
+func discussionWorkerID(input DiscussionInput) string {
+	if input.Policy != nil && input.Policy.WorkerID != "" {
+		return input.Policy.WorkerID
+	}
+	return "blacksmith"
 }
 
 func ValidateDiscussionDecision(
@@ -236,16 +319,16 @@ func ValidateDiscussionDecision(
 			}
 			return nil
 		}
-		if !discussionTopicOK(d.Topic) {
+		if !discussionTopicOK(input, d.Topic) {
 			return invalidDiscussion("invalid_topic")
 		}
-		if d.Target != "merchant" && d.Target != "blacksmith" {
+		if !discussionTargetOK(input, d.Target) {
 			return invalidDiscussion("invalid_director_target")
 		}
-		if d.Action == "request_counteroffer" && d.Target != "blacksmith" {
+		if d.Action == "request_counteroffer" && d.Target != discussionWorkerID(input) {
 			return invalidDiscussion("counteroffer_target_must_be_worker")
 		}
-		if !discussionGoalOK(d) {
+		if !discussionGoalOK(input, d) {
 			return invalidDiscussion("invalid_director_goal")
 		}
 		if err := validateCoordinationProgress(input, d); err != nil {
@@ -274,7 +357,7 @@ func ValidateDiscussionDecision(
 
 	switch d.Action {
 	case "request_change", "clarify", "decline_disclosure":
-		if !discussionTopicOK(d.Topic) || !discussionTextOK(d.Reason) {
+		if !discussionTopicOK(input, d.Topic) || !discussionTextOK(d.Reason) {
 			return invalidDiscussion("invalid_npc_topic_or_reason")
 		}
 		if d.Action == "decline_disclosure" && len(d.Disclose) != 0 {

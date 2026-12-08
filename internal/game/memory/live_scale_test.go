@@ -933,6 +933,7 @@ func TestLiveMemoryScaleEval(t *testing.T) {
 	}
 
 	// 8. Phase E: 20 real 3.0s timeout-cutoff queries (4 concurrent batches x 5) -> cut off at ~3000ms and return SQLite recent.
+	svc.resetRecallBreaker()
 	tIdx.failMode.Store(2)
 	timeoutMs := make([]float64, 0, 20)
 	var toMu sync.Mutex

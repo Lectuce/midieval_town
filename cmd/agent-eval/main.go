@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	config "cybertown/internal/agent/config"
@@ -62,16 +63,23 @@ func (r *Recorder) call(ctx context.Context, p anthropic.MessageNewParams, cb fu
 		valid := false
 		if m != nil && err == nil {
 			text := ""
+			usedForcedTool := false
 			for _, b := range m.Content {
+				if p.ToolChoice.OfTool != nil && b.Type == "tool_use" && b.Name == p.ToolChoice.OfTool.Name {
+					text = strings.TrimSpace(string(b.Input))
+					usedForcedTool = true
+					break
+				}
 				if b.Type == "text" {
 					text += b.Text
 				}
 			}
 			_, e := neg.DecodeDiscussionModelOutput(*r.DecisionInput, text)
-			valid = e == nil && m.StopReason == anthropic.StopReasonEndTurn
+			stopOK := m.StopReason == anthropic.StopReasonEndTurn || (usedForcedTool && m.StopReason == anthropic.StopReasonToolUse)
+			valid = e == nil && stopOK
 			if e != nil {
 				row["validation_error"] = e.Error()
-			} else if m.StopReason != anthropic.StopReasonEndTurn {
+			} else if !stopOK {
 				row["validation_error"] = "incomplete_model_output"
 			}
 		}

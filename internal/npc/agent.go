@@ -56,13 +56,14 @@ func AllowedToolsForNPC(npcID string) []string {
 	}
 }
 
-func (a *Agent) Reply(
+func (a *Agent) ReplyWithMemories(
 	ctx context.Context,
 	character actor.NPC,
 	player actor.Player,
 	facts []actor.KnownFact,
 	history []anthropic.MessageParam,
 	req ChatRequest,
+	preloadedMemories *string,
 	onText func(string) error,
 ) (engine.TurnResult, error) {
 	if a == nil || a.Engine == nil {
@@ -77,6 +78,32 @@ func (a *Agent) Reply(
 		character.ID,
 	)
 
+	tier := ClassifyChatTier(req.Message, history)
+	var staticPrompt, dynamicPrompt string
+	var allowedTools []string
+	var memories string
+
+	if tier == ChatTierLight {
+		staticPrompt = BuildLightStaticSystemPrompt()
+		dynamicPrompt = BuildLightDynamicSystemPrompt(character, player)
+		allowedTools = []string{"get_agent_id", "get_known_facts"}
+		if preloadedMemories != nil {
+			memories = *preloadedMemories
+		} else {
+			// Light greetings use empty query to fetch recent SQLite memories without remote vector RTT.
+			memories = a.memoryPrompt(ctx, character.WorldID, player.ID, character.ID, "")
+		}
+	} else {
+		staticPrompt = BuildStaticSystemPrompt()
+		dynamicPrompt = BuildDynamicSystemPrompt(character, player, facts)
+		allowedTools = AllowedToolsForNPC(character.ID)
+		if preloadedMemories != nil {
+			memories = *preloadedMemories
+		} else {
+			memories = a.memoryPrompt(ctx, character.WorldID, player.ID, character.ID, req.Message)
+		}
+	}
+
 	return a.Engine.RunTurn(ctx, engine.TurnRequest{
 		Scope: engine.Scope{
 			WorldID:   character.WorldID,
@@ -86,12 +113,24 @@ func (a *Agent) Reply(
 			SessionID: conversationID,
 			TurnID:    req.RequestID,
 		},
-		StaticSystemPrompt: BuildStaticSystemPrompt(),
-		SystemPrompt:       BuildDynamicSystemPrompt(character, player, facts) + a.memoryPrompt(ctx, character.WorldID, player.ID, character.ID, req.Message),
+		StaticSystemPrompt: staticPrompt,
+		SystemPrompt:       dynamicPrompt + memories,
 		Messages:           history,
-		Input:        req.Message,
-		ToolSet:      "npc",
-		AllowedTools: AllowedToolsForNPC(character.ID),
-		OnText:       onText,
+		Input:              req.Message,
+		ToolSet:            "npc",
+		AllowedTools:       allowedTools,
+		OnText:             onText,
 	})
+}
+
+func (a *Agent) Reply(
+	ctx context.Context,
+	character actor.NPC,
+	player actor.Player,
+	facts []actor.KnownFact,
+	history []anthropic.MessageParam,
+	req ChatRequest,
+	onText func(string) error,
+) (engine.TurnResult, error) {
+	return a.ReplyWithMemories(ctx, character, player, facts, history, req, nil, onText)
 }

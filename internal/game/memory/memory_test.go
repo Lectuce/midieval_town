@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"cybertown/internal/game/negotiation"
 	"cybertown/internal/game/storage"
@@ -257,5 +258,86 @@ func TestIndexBatchRecordsSanitizedDiagnosticReason(t *testing.T) {
 	}
 	if s.LastIndexError != "upsert:qdrant_error" {
 		t.Fatalf("expected sanitized upsert diagnostic, got %q", s.LastIndexError)
+	}
+}
+
+type countingEmbed struct {
+	fail  bool
+	calls int
+}
+
+func (c *countingEmbed) EmbedMemory(_ string, _ context.Context) ([]float32, error) {
+	c.calls++
+	if c.fail {
+		return nil, errors.New("offline")
+	}
+	return []float32{1, 0}, nil
+}
+
+func (c *countingEmbed) EmbedQuery(s string, ctx context.Context) ([]float32, error) {
+	return c.EmbedMemory(s, ctx)
+}
+
+func TestRecallReadCircuitBreakerAndHalfOpenRecovery(t *testing.T) {
+	db, _ := fixture(t)
+	ctx := context.Background()
+	if err := Project(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	scope := Scope{"w", "player", "npc", "merchant"}
+	emb := &countingEmbed{fail: true}
+	idx := &fakeIndex{ids: []int64{1, 2, 3, 4}}
+	s := &Service{
+		DB:                     db,
+		Embedder:               emb,
+		Index:                  idx,
+		RecallFailureThreshold: 3,
+		RecallCooldown:         60 * time.Millisecond,
+	}
+
+	// 3 consecutive failures open the read breaker.
+	for i := 0; i < 3; i++ {
+		res, err := s.Recall(ctx, scope, "货车", 6)
+		if err != nil || res.Mode != "recent" {
+			t.Fatalf("expected recent fallback on fail %d, got %+v %v", i, res, err)
+		}
+	}
+	if emb.calls != 3 {
+		t.Fatalf("expected 3 external calls before opening, got %d", emb.calls)
+	}
+
+	// While open, Recall short-circuits directly to SQLite without calling Embedder.
+	for i := 0; i < 5; i++ {
+		res, err := s.Recall(ctx, scope, "货车", 6)
+		if err != nil || res.Mode != "recent" {
+			t.Fatalf("expected short-circuit recent fallback, got %+v %v", res, err)
+		}
+	}
+	if emb.calls != 3 {
+		t.Fatalf("open breaker still called external embedder: calls=%d", emb.calls)
+	}
+
+	// After cooldown, 1 half-open probe fails -> breaker re-opens.
+	time.Sleep(75 * time.Millisecond)
+	if res, err := s.Recall(ctx, scope, "货车", 6); err != nil || res.Mode != "recent" {
+		t.Fatalf("half-open failed probe unexpected result: %+v %v", res, err)
+	}
+	if emb.calls != 4 {
+		t.Fatalf("expected 1 half-open probe, got calls=%d", emb.calls)
+	}
+	if _, err := s.Recall(ctx, scope, "货车", 6); err != nil || emb.calls != 4 {
+		t.Fatalf("expected breaker to re-open after failed probe, calls=%d", emb.calls)
+	}
+
+	// After next cooldown with healthy service, probe succeeds and closes breaker.
+	emb.fail = false
+	time.Sleep(75 * time.Millisecond)
+	res, err := s.Recall(ctx, scope, "货车", 6)
+	if err != nil || res.Mode != "semantic" || emb.calls != 5 {
+		t.Fatalf("expected half-open recovery to semantic, got res=%+v err=%v calls=%d", res, err, emb.calls)
+	}
+	res, err = s.Recall(ctx, scope, "货车", 6)
+	if err != nil || res.Mode != "semantic" || emb.calls != 6 {
+		t.Fatalf("expected closed breaker to stay semantic, got res=%+v err=%v calls=%d", res, err, emb.calls)
 	}
 }

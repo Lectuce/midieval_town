@@ -9,16 +9,37 @@ import (
 	"cybertown/internal/agent/engine"
 )
 
+func capabilitiesForModel(model string) engine.ProviderCapabilities {
+	cap := engine.ProviderCapabilities{
+		SupportsExplicitCache:    strings.Contains(strings.ToLower(model), "claude"),
+		SupportsForcedToolChoice: true,
+		SupportsOutputSchema:     false,
+	}
+	switch raw := strings.TrimSpace(os.Getenv("PROMPT_CACHE_CONTROL")); {
+	case strings.EqualFold(raw, "true") || raw == "1":
+		cap.SupportsExplicitCache = true
+	case strings.EqualFold(raw, "false") || raw == "0":
+		cap.SupportsExplicitCache = false
+	}
+	if raw := strings.TrimSpace(os.Getenv("STRUCTURED_TOOL_CHOICE")); strings.EqualFold(raw, "false") || raw == "0" {
+		cap.SupportsForcedToolChoice = false
+	}
+	if raw := strings.TrimSpace(os.Getenv("STRUCTURED_OUTPUT_SCHEMA")); strings.EqualFold(raw, "true") || raw == "1" {
+		cap.SupportsOutputSchema = true
+	}
+	return cap
+}
+
 // Models are capability assignments, not a keyword classifier. Ordinary chat
 // keeps its tool permissions; only authoritative validation controls actions.
 func GameEngineConfig(tasks []string, maxTokens int64, maxRounds int, timeout time.Duration) (engine.Config, error) {
 	keys := map[string]string{"npc": "NPC_CHAT", "negotiation_invitation": "NPC_INVITATION", "negotiation_discussion": "NPC_DISCUSSION", "director": "DIRECTOR"}
-	c := engine.Config{Model: strings.TrimSpace(os.Getenv("MODEL")), MaxTokens: maxTokens, MaxRounds: maxRounds, TurnTimeout: timeout,
+	model := strings.TrimSpace(os.Getenv("MODEL"))
+	c := engine.Config{Model: model, MaxTokens: maxTokens, MaxRounds: maxRounds, TurnTimeout: timeout,
 		AttemptTimeout: 8 * time.Second, MaxModelRetries: 1, MaxModelCalls: maxRounds + 2,
-		CircuitFailures: 3, CircuitCooldown: 30 * time.Second, EnablePromptCache: true, Routes: map[string]engine.ModelRoute{}}
-	if raw := strings.TrimSpace(os.Getenv("PROMPT_CACHE_CONTROL")); strings.EqualFold(raw, "false") || raw == "0" {
-		c.EnablePromptCache = false
-	}
+		CircuitFailures: 3, CircuitCooldown: 30 * time.Second, DefaultCapabilities: capabilitiesForModel(model),
+		Routes: map[string]engine.ModelRoute{}}
+	c.EnablePromptCache = c.DefaultCapabilities.SupportsExplicitCache
 	if raw := strings.TrimSpace(os.Getenv("MODEL_ATTEMPT_TIMEOUT")); raw != "" {
 		d, err := time.ParseDuration(raw)
 		if err != nil || d < time.Second || d > 20*time.Second {
@@ -31,21 +52,30 @@ func GameEngineConfig(tasks []string, maxTokens int64, maxRounds int, timeout ti
 		if !ok {
 			return c, fmt.Errorf("unknown model task %s", task)
 		}
-		model := strings.TrimSpace(os.Getenv(prefix + "_MODEL"))
-		if model == "" {
-			model = c.Model
+		taskModel := strings.TrimSpace(os.Getenv(prefix + "_MODEL"))
+		if taskModel == "" {
+			taskModel = c.Model
 		}
 		fallback := strings.TrimSpace(os.Getenv(prefix + "_FALLBACK_MODEL"))
 		if fallback == "" {
 			fallback = strings.TrimSpace(os.Getenv("FALLBACK_MODEL"))
 		}
-		if model == "" {
+		if taskModel == "" {
 			return c, fmt.Errorf("set %s_MODEL or MODEL", prefix)
 		}
-		c.Routes[task] = engine.ModelRoute{Model: model, Fallback: fallback}
+		primCap := capabilitiesForModel(taskModel)
+		fbCap := capabilitiesForModel(fallback)
+		c.Routes[task] = engine.ModelRoute{
+			Model:                taskModel,
+			Fallback:             fallback,
+			Capabilities:         &primCap,
+			FallbackCapabilities: &fbCap,
+		}
 	}
 	if c.Model == "" && len(tasks) > 0 {
 		c.Model = c.Routes[tasks[0]].Model
+		c.DefaultCapabilities = *c.Routes[tasks[0]].Capabilities
+		c.EnablePromptCache = c.DefaultCapabilities.SupportsExplicitCache
 	}
 	return c, nil
 }

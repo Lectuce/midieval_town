@@ -27,14 +27,9 @@ func (e *Engine) RunTurn(ctx context.Context, req TurnRequest) (TurnResult, erro
 	if req.StaticSystemPrompt == "" && req.SystemPrompt == "" {
 		return TurnResult{}, fmt.Errorf("system prompt is required")
 	}
-	useCache := e.promptCacheEnabled()
 	var systemBlocks []anthropic.TextBlockParam
 	if req.StaticSystemPrompt != "" {
-		b := anthropic.TextBlockParam{Text: req.StaticSystemPrompt}
-		if useCache {
-			b.CacheControl = anthropic.NewCacheControlEphemeralParam()
-		}
-		systemBlocks = append(systemBlocks, b)
+		systemBlocks = append(systemBlocks, anthropic.TextBlockParam{Text: req.StaticSystemPrompt})
 	}
 	if req.SystemPrompt != "" {
 		systemBlocks = append(systemBlocks, anthropic.TextBlockParam{Text: req.SystemPrompt})
@@ -64,24 +59,18 @@ func (e *Engine) RunTurn(ctx context.Context, req TurnRequest) (TurnResult, erro
 			return TurnResult{}, fmt.Errorf("no tools in set %v", req.ToolSet)
 		}
 		allowedSet, tools := filterAllowedTools(toolParams, req.AllowedTools)
+		if req.StructuredOutput != nil && len(tools) > 0 {
+			return TurnResult{}, fmt.Errorf("structured output cannot be combined with executable tools in set %v", req.ToolSet)
+		}
 
 		started := time.Now()
-
-		if useCache && len(tools) > 0 {
-			if last := tools[len(tools)-1].OfTool; last != nil {
-				copied := *last
-				copied.CacheControl = anthropic.NewCacheControlEphemeralParam()
-				tools = append([]anthropic.ToolUnionParam(nil), tools...)
-				tools[len(tools)-1].OfTool = &copied
-			}
-		}
 
 		params := anthropic.MessageNewParams{
 			MaxTokens: e.config.MaxTokens,
 			Model:     e.config.Model,
-			System:   systemBlocks,
-			Messages: messages,
-			Tools:    tools,
+			System:    systemBlocks,
+			Messages:  messages,
+			Tools:     tools,
 		}
 
 		response, err := e.generate(runCtx, req, params, budget)
@@ -103,6 +92,14 @@ func (e *Engine) RunTurn(ctx context.Context, req TurnRequest) (TurnResult, erro
 		messages = append(messages,
 			anthropic.NewAssistantMessage(response.ToParam().Content...),
 		)
+
+		if text, ok := extractStructuredToolText(response, req.StructuredOutput); ok {
+			return TurnResult{
+				Messages:   messages,
+				StopReason: string(anthropic.StopReasonEndTurn),
+				Text:       text,
+			}, nil
+		}
 
 		if response.StopReason != anthropic.StopReasonToolUse {
 			return TurnResult{

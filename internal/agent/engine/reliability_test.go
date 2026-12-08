@@ -372,3 +372,92 @@ func TestCacheControlOnToolsAndAutoFallbackOn400(t *testing.T) {
 		t.Fatalf("expected normal 400 to fail immediately as configuration, got err=%v calls=%v", err, mBad.calls)
 	}
 }
+
+func TestStructuredOutputForcedToolChoiceAnd400Fallback(t *testing.T) {
+	spec := &StructuredOutputSpec{
+		ToolName:    "submit_decision",
+		Description: "submit structured JSON",
+		Schema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"action": map[string]any{"type": "string", "enum": []string{"ok", "stop"}},
+			},
+			"required":             []string{"action"},
+			"additionalProperties": false,
+		},
+	}
+
+	var seen []anthropic.MessageNewParams
+	rejectToolChoice := false
+	m := &policyModel{fn: func(_ context.Context, p anthropic.MessageNewParams, _ func(string) error) (*anthropic.Message, error) {
+		seen = append(seen, p)
+		if rejectToolChoice && p.ToolChoice.OfTool != nil {
+			var tcErr anthropic.Error
+			if err := json.Unmarshal([]byte(`{"type":"error","error":{"type":"invalid_request_error","message":"unsupported field tool_choice"}}`), &tcErr); err != nil {
+				t.Fatal(err)
+			}
+			tcErr.StatusCode = 400
+			return nil, &tcErr
+		}
+		if p.ToolChoice.OfTool != nil {
+			var msg anthropic.Message
+			if err := json.Unmarshal([]byte(`{"id":"m1","type":"message","role":"assistant","model":"small","stop_reason":"tool_use","content":[{"type":"tool_use","id":"t1","name":"submit_decision","input":{"action":"ok"}}],"usage":{"input_tokens":1,"output_tokens":1}}`), &msg); err != nil {
+				t.Fatal(err)
+			}
+			return &msg, nil
+		}
+		var msg anthropic.Message
+		if err := json.Unmarshal([]byte(`{"id":"m2","type":"message","role":"assistant","model":"small","stop_reason":"end_turn","content":[{"type":"text","text":"{\"action\":\"ok\"}"}],"usage":{"input_tokens":1,"output_tokens":1}}`), &msg); err != nil {
+			t.Fatal(err)
+		}
+		return &msg, nil
+	}}
+
+	e, err := New(m, Config{
+		Model:               "small",
+		FallbackModel:       "backup",
+		MaxTokens:           100,
+		MaxRounds:           1,
+		MaxModelRetries:     1,
+		MaxModelCalls:       5,
+		RetryBaseDelay:      time.Millisecond,
+		AttemptTimeout:      time.Second,
+		TurnTimeout:         time.Second,
+		DefaultCapabilities: ProviderCapabilities{SupportsForcedToolChoice: true},
+	},
+		map[string][]anthropic.ToolUnionParam{"director": {}},
+		map[string]map[string]ToolHandler{"director": {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := TurnRequest{
+		StaticSystemPrompt: "DECISION_RULES",
+		Input:              "{}",
+		ToolSet:            "director",
+		StructuredOutput:   spec,
+		ValidateText: func(text string) error {
+			if !strings.Contains(text, `"ok"`) {
+				return errors.New("bad action")
+			}
+			return nil
+		},
+	}
+
+	res, err := e.RunTurn(context.Background(), req)
+	if err != nil || res.StopReason != "end_turn" || !strings.Contains(res.Text, `"ok"`) {
+		t.Fatalf("expected direct structured tool return, got res=%+v err=%v", res, err)
+	}
+	if len(seen) != 1 || seen[0].ToolChoice.OfTool == nil || seen[0].ToolChoice.OfTool.Name != "submit_decision" {
+		t.Fatalf("expected forced tool_choice on call 0, got %+v", seen)
+	}
+
+	rejectToolChoice = true
+	res, err = e.RunTurn(context.Background(), req)
+	if err != nil || !strings.Contains(res.Text, `"ok"`) {
+		t.Fatalf("expected automatic fallback to plain JSON after tool_choice 400, got res=%+v err=%v", res, err)
+	}
+	if len(seen) != 3 || seen[2].ToolChoice.OfTool != nil {
+		t.Fatalf("expected stripped tool_choice retry on call 2, got len=%d", len(seen))
+	}
+}

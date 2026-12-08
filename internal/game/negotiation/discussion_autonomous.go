@@ -11,7 +11,7 @@ func validateNPCQuestion(in DiscussionInput, d DiscussionDecision) error {
 		return invalidDiscussion("invalid_npc_question")
 	}
 	valid := in.ActorID == "blacksmith" && d.Target == "merchant" && ((d.Goal == GoalDeadline && d.Topic == "duration") || (d.Goal == GoalPayment && d.Topic == "price"))
-	valid = valid || in.ActorID == "merchant" && d.Target == "blacksmith" && d.Goal == GoalRepairOptions && discussionTopicOK(d.Topic)
+	valid = valid || in.ActorID == "merchant" && d.Target == "blacksmith" && d.Goal == GoalRepairOptions && discussionTopicOK(in, d.Topic)
 	if !valid {
 		return invalidDiscussion("npc_question_target_or_goal")
 	}

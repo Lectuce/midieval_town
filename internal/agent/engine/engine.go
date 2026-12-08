@@ -8,26 +8,41 @@ import (
 	"github.com/anthropics/anthropic-sdk-go"
 )
 
+type ProviderCapabilities struct {
+	SupportsExplicitCache    bool
+	SupportsForcedToolChoice bool
+	SupportsOutputSchema     bool
+}
+
 type Config struct {
-	Model            string
-	MaxTokens        int64
-	MaxRounds        int
-	MaxModelRetries  int
-	MaxContinuations int
-	RetryBaseDelay   time.Duration
-	TurnTimeout      time.Duration
-	FallbackModel    string
-	Routes           map[string]ModelRoute
-	AttemptTimeout   time.Duration
-	MaxModelCalls    int
-	CircuitFailures   int
-	CircuitCooldown   time.Duration
-	EnablePromptCache bool
+	Model               string
+	MaxTokens           int64
+	MaxRounds           int
+	MaxModelRetries     int
+	MaxContinuations    int
+	RetryBaseDelay      time.Duration
+	TurnTimeout         time.Duration
+	FallbackModel       string
+	Routes              map[string]ModelRoute
+	AttemptTimeout      time.Duration
+	MaxModelCalls       int
+	CircuitFailures     int
+	CircuitCooldown     time.Duration
+	EnablePromptCache   bool
+	DefaultCapabilities ProviderCapabilities
 }
 
 type ModelRoute struct {
-	Model    string
-	Fallback string
+	Model                string
+	Fallback             string
+	Capabilities         *ProviderCapabilities
+	FallbackCapabilities *ProviderCapabilities
+}
+
+type rejectedCapabilities struct {
+	explicitCache    bool
+	forcedToolChoice bool
+	outputSchema     bool
 }
 
 type Engine struct {
@@ -35,9 +50,9 @@ type Engine struct {
 	config          Config
 	toolDefinitions map[string][]anthropic.ToolUnionParam
 	toolHandlers    map[string]map[string]ToolHandler
-	breakerMu              sync.Mutex
-	breakers               map[string]breakerState
-	cacheControlRejected   bool
+	breakerMu       sync.Mutex
+	breakers        map[string]breakerState
+	rejectedCaps    map[string]rejectedCapabilities
 }
 
 func New(model Model,
@@ -93,6 +108,7 @@ func New(model Model,
 		toolDefinitions: toolDefinitions,
 		toolHandlers:    toolHandlers,
 		breakers:        make(map[string]breakerState),
+		rejectedCaps:    make(map[string]rejectedCapabilities),
 	}, nil
 
 }

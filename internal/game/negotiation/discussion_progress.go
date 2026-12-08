@@ -20,9 +20,10 @@ const (
 	GoalDirectTerms   = "direct_terms"
 )
 
-func discussionGoalOK(d DiscussionDecision) bool {
+func discussionGoalOK(input DiscussionInput, d DiscussionDecision) bool {
+	workerID := discussionWorkerID(input)
 	if d.Action == "request_counteroffer" {
-		return d.Goal == GoalRevisedTerms && d.Target == "blacksmith"
+		return d.Goal == GoalRevisedTerms && d.Target == workerID
 	}
 	switch d.Goal {
 	case GoalDeadline:
@@ -30,7 +31,12 @@ func discussionGoalOK(d DiscussionDecision) bool {
 	case GoalPayment:
 		return d.Target == "merchant" && d.Topic == "price"
 	case GoalRepairOptions:
-		return d.Target == "blacksmith"
+		return d.Target == workerID
+	}
+	if input.Policy != nil && len(input.Policy.GoalDescriptions) > 0 {
+		if _, ok := input.Policy.GoalDescriptions[d.Goal]; ok {
+			return discussionTargetOK(input, d.Target)
+		}
 	}
 	return false
 }

@@ -12,6 +12,15 @@ type Scope struct {
 	TurnID    string
 }
 
+// StructuredOutputSpec describes a single-turn JSON schema constraint.
+// When supported by the active model route, Engine enforces it via forced tool
+// choice or output_config and automatically falls back to JSON text mode on 400.
+type StructuredOutputSpec struct {
+	ToolName    string
+	Description string
+	Schema      map[string]any
+}
+
 // 一轮agent需要的输入
 type TurnRequest struct {
 	Scope Scope
@@ -22,6 +31,7 @@ type TurnRequest struct {
 	Input              string
 	ToolSet            string
 	AllowedTools       []string
+	StructuredOutput   *StructuredOutputSpec `json:"-"`
 	OnText             func(string) error `json:"-"`
 	// Pure validation only. Never execute tools or mutate game state here.
 	ValidateText func(string) error `json:"-"`

@@ -331,6 +331,7 @@ func TestMemoryScaleDegradationAndOutboxEval(t *testing.T) {
 	}
 
 	// Real 3s timeout cutoffs run concurrently (wall clock ~3s) -> fallback to SQLite "recent".
+	svc.resetRecallBreaker()
 	modeErr.Store(2)
 	var wg sync.WaitGroup
 	var mu sync.Mutex
