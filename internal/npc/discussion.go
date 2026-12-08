@@ -49,7 +49,8 @@ func (a *Agent) RespondToDiscussion(
 		缺少影响报价的条件时可以 ask_question：罗兰向马丁问 deadline 或 payment，
 		马丁向罗兰问 repair_options。填写 target（只能填英文ID "merchant" 或 "blacksmith"，严禁填中文名）、
 		goal（只能填 "deadline"、"payment" 或 "repair_options"，严禁写中文句子）、
-		topic（只能填 "price"、"materials" 或 "duration"）、question、purpose、reason，speech 与 question 相同。
+		topic（只能填 "price"、"materials" 或 "duration"）、question、purpose、reason，speech 与 question 完全一致；
+		使用 ask_question 时 disclose 必须留空 []（想公开 deadline 等条件时应选 clarify 或 request_change）。
 		收到回答后自主报价、接受、提出分歧或退出；不要为继续协商重复已回答的问题。
 		只有 ask_question 使用这些提问字段，其他动作不填写。没有合法可接受方案时可以 withdraw。
 		根据本人的性格、背景、本人资源、报价和已听到的话自主决定。

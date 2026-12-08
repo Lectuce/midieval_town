@@ -60,7 +60,7 @@ static func proposal_text(card: Dictionary) -> String:
 
 static func session_text(session: Dictionary) -> String:
 	if session.is_empty():
-		return "发出邀请后，由马丁和罗兰决定是否赴约。"
+		return "报价条件有分歧或需核对工期预算时，可邀请马丁和罗兰当面商量。"
 	var followup = session.get("followup")
 	if followup is Dictionary:
 		var phase := str(followup.get("phase", ""))
