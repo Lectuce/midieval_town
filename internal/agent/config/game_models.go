@@ -15,9 +15,9 @@ func GameEngineConfig(tasks []string, maxTokens int64, maxRounds int, timeout ti
 	keys := map[string]string{"npc": "NPC_CHAT", "negotiation_invitation": "NPC_INVITATION", "negotiation_discussion": "NPC_DISCUSSION", "director": "DIRECTOR"}
 	c := engine.Config{Model: strings.TrimSpace(os.Getenv("MODEL")), MaxTokens: maxTokens, MaxRounds: maxRounds, TurnTimeout: timeout,
 		AttemptTimeout: 8 * time.Second, MaxModelRetries: 1, MaxModelCalls: maxRounds + 2,
-		CircuitFailures: 3, CircuitCooldown: 30 * time.Second, Routes: map[string]engine.ModelRoute{}}
-	if raw := strings.TrimSpace(os.Getenv("PROMPT_CACHE_CONTROL")); strings.EqualFold(raw, "true") || raw == "1" {
-		c.EnablePromptCache = true
+		CircuitFailures: 3, CircuitCooldown: 30 * time.Second, EnablePromptCache: true, Routes: map[string]engine.ModelRoute{}}
+	if raw := strings.TrimSpace(os.Getenv("PROMPT_CACHE_CONTROL")); strings.EqualFold(raw, "false") || raw == "0" {
+		c.EnablePromptCache = false
 	}
 	if raw := strings.TrimSpace(os.Getenv("MODEL_ATTEMPT_TIMEOUT")); raw != "" {
 		d, err := time.ParseDuration(raw)

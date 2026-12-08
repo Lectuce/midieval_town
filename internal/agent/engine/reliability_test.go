@@ -307,3 +307,68 @@ func TestTimeoutSwitchesDirectlyToFallbackWhenRemainingTurnTimeIsTight(t *testin
 		t.Fatalf("expected direct switch after tight timeout, got calls=%v", m.calls)
 	}
 }
+
+func TestCacheControlOnToolsAndAutoFallbackOn400(t *testing.T) {
+	toolA := anthropic.ToolUnionParam{OfTool: &anthropic.ToolParam{Name: "tool_a"}}
+	toolB := anthropic.ToolUnionParam{OfTool: &anthropic.ToolParam{Name: "tool_b"}}
+
+	var seen []anthropic.MessageNewParams
+	rejectNextCache := true
+	m := &policyModel{fn: func(_ context.Context, p anthropic.MessageNewParams, _ func(string) error) (*anthropic.Message, error) {
+		seen = append(seen, p)
+		if rejectNextCache && len(p.System) > 0 && string(p.System[0].CacheControl.Type) == "ephemeral" {
+			var cacheErr anthropic.Error
+			if err := json.Unmarshal([]byte(`{"type":"error","error":{"type":"invalid_request_error","message":"unknown field cache_control"}}`), &cacheErr); err != nil {
+				t.Fatal(err)
+			}
+			cacheErr.StatusCode = 400
+			return nil, &cacheErr
+		}
+		return good(t), nil
+	}}
+	noopHandler := func(context.Context, Scope, map[string]any) (string, error) { return "{}", nil }
+	e, err := New(m, Config{Model: "small", FallbackModel: "backup", MaxTokens: 100, MaxRounds: 3, MaxModelRetries: 1, MaxModelCalls: 5, RetryBaseDelay: time.Millisecond, AttemptTimeout: time.Second, TurnTimeout: time.Second, EnablePromptCache: true},
+		map[string][]anthropic.ToolUnionParam{"npc": {toolA, toolB}},
+		map[string]map[string]ToolHandler{"npc": {"tool_a": noopHandler, "tool_b": noopHandler}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := TurnRequest{StaticSystemPrompt: "STATIC_RULES", SystemPrompt: "DYNAMIC_CTX", Input: "你好", ToolSet: "npc"}
+	res, err := e.RunTurn(context.Background(), req)
+	if err != nil || res.Text != "你好。" {
+		t.Fatalf("expected cache_control 400 to strip and recover, got res=%+v err=%v", res, err)
+	}
+	if len(seen) != 2 {
+		t.Fatalf("expected initial cached attempt + stripped retry, got %d calls", len(seen))
+	}
+	if string(seen[0].System[0].CacheControl.Type) != "ephemeral" || len(seen[0].Tools) != 2 || string(seen[0].Tools[0].OfTool.CacheControl.Type) != "" || string(seen[0].Tools[1].OfTool.CacheControl.Type) != "ephemeral" {
+		t.Fatalf("expected ephemeral cache_control on system[0] and last tool only, got sys=%+v tools=%+v", seen[0].System, seen[0].Tools)
+	}
+	if string(seen[1].System[0].CacheControl.Type) != "" || string(seen[1].Tools[1].OfTool.CacheControl.Type) != "" {
+		t.Fatalf("expected stripped cache_control on retry, got sys=%+v tools=%+v", seen[1].System, seen[1].Tools)
+	}
+
+	rejectNextCache = false
+	if _, err := e.RunTurn(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 3 || string(seen[2].System[0].CacheControl.Type) != "" || string(seen[2].Tools[1].OfTool.CacheControl.Type) != "" {
+		t.Fatalf("expected cache_control to stay disabled after rejection, got calls=%d sys=%+v", len(seen), seen[2].System)
+	}
+
+	mBad := &policyModel{fn: func(context.Context, anthropic.MessageNewParams, func(string) error) (*anthropic.Message, error) {
+		var badErr anthropic.Error
+		if err := json.Unmarshal([]byte(`{"type":"error","error":{"type":"invalid_request_error","message":"invalid model"}}`), &badErr); err != nil {
+			t.Fatal(err)
+		}
+		badErr.StatusCode = 400
+		return nil, &badErr
+	}}
+	eBad := policyEngine(t, mBad, func(c *Config) { c.EnablePromptCache = true })
+	_, err = eBad.RunTurn(context.Background(), req)
+	var fail *Failure
+	if !errors.As(err, &fail) || fail.Code != "configuration" || len(mBad.calls) != 1 {
+		t.Fatalf("expected normal 400 to fail immediately as configuration, got err=%v calls=%v", err, mBad.calls)
+	}
+}

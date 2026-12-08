@@ -9,6 +9,7 @@ import (
 
 	"cybertown/internal/agent/engine"
 	gamenegotiation "cybertown/internal/game/negotiation"
+	"cybertown/internal/game/repair"
 )
 
 const discussionStaticPrompt = `你扮演正在铁匠铺当面协商维修报价的角色。
@@ -65,16 +66,62 @@ func compactPersona(persona string) string {
 	return persona
 }
 
-func compactDiscussionInput(in gamenegotiation.DiscussionInput) gamenegotiation.DiscussionInput {
-	out := in
+// discussionModelInput places stable character/method fields before dynamic event IDs
+// and history so provider prefix caching spans deeper into the user turn.
+type discussionModelInput struct {
+	Autonomous             bool                                    `json:"autonomous"`
+	ActorID                string                                  `json:"actor_id"`
+	Kind                   string                                  `json:"kind"`
+	Self                   *gamenegotiation.DiscussionSelf         `json:"self,omitempty"`
+	AvailableMethods       []repair.RepairMethod                   `json:"available_methods,omitempty"`
+	AllowedActions         []string                                `json:"allowed_actions"`
+	StageHint              string                                  `json:"stage_hint,omitempty"`
+	Topic                  string                                  `json:"topic"`
+	GameTime               string                                  `json:"game_time"`
+	Proposal               repair.RepairProposal                   `json:"proposal"`
+	Request                *gamenegotiation.DiscussionRequest      `json:"request,omitempty"`
+	PreviousRequests       []gamenegotiation.DiscussionRequest     `json:"previous_requests,omitempty"`
+	Coordination           *gamenegotiation.DiscussionCoordination `json:"coordination,omitempty"`
+	History                []gamenegotiation.DiscussionLine        `json:"history"`
+	SourceEventID          string                                  `json:"source_event_id"`
+	DisputeEventID         string                                  `json:"dispute_event_id"`
+	InformationVersion     string                                  `json:"information_version"`
+	RemainingReviews       int                                     `json:"remaining_reviews"`
+	RemainingCalls         int                                     `json:"remaining_calls"`
+	RemainingDirectorCalls int                                     `json:"remaining_director_calls"`
+}
+
+func compactDiscussionInput(in gamenegotiation.DiscussionInput) discussionModelInput {
+	var selfCopy *gamenegotiation.DiscussionSelf
 	if in.Self != nil {
-		selfCopy := *in.Self
-		if utf8.RuneCountInString(selfCopy.Persona) > 80 || strings.Contains(selfCopy.Persona, "\n") {
-			selfCopy.Persona = compactPersona(selfCopy.Persona)
+		s := *in.Self
+		if utf8.RuneCountInString(s.Persona) > 80 || strings.Contains(s.Persona, "\n") {
+			s.Persona = compactPersona(s.Persona)
 		}
-		out.Self = &selfCopy
+		selfCopy = &s
 	}
-	return out
+	return discussionModelInput{
+		Autonomous:             in.Autonomous,
+		ActorID:                in.ActorID,
+		Kind:                   in.Kind,
+		Self:                   selfCopy,
+		AvailableMethods:       in.AvailableMethods,
+		AllowedActions:         in.AllowedActions,
+		StageHint:              discussionStagePrompt(in),
+		Topic:                  in.Topic,
+		GameTime:               in.GameTime,
+		Proposal:               in.Proposal,
+		Request:                in.Request,
+		PreviousRequests:       in.PreviousRequests,
+		Coordination:           in.Coordination,
+		History:                in.History,
+		SourceEventID:          in.SourceEventID,
+		DisputeEventID:         in.DisputeEventID,
+		InformationVersion:     in.InformationVersion,
+		RemainingReviews:       in.RemainingReviews,
+		RemainingCalls:         in.RemainingCalls,
+		RemainingDirectorCalls: in.RemainingDirectorCalls,
+	}
 }
 
 func discussionStagePrompt(in gamenegotiation.DiscussionInput) string {
@@ -88,7 +135,7 @@ func discussionStagePrompt(in gamenegotiation.DiscussionInput) string {
 		b.WriteString("当前阶段 counter（罗兰回应/重报价）：结合公开条件与 request.goal=direct_terms 决定出新报价 counteroffer、说明限制 clarify、追问或退出。")
 	}
 	if in.Request != nil {
-		b.WriteString("\n本轮需回应对方请求（purpose 说明用途），不要忽略其中的核心问题。")
+		b.WriteString(" 本轮需回应对方请求，不要忽略其中的核心问题。")
 	}
 	return b.String()
 }
@@ -125,7 +172,7 @@ func (a *Agent) RespondToDiscussion(
 			TurnID:    w.EventID,
 		},
 		StaticSystemPrompt: discussionStaticPrompt,
-		SystemPrompt:       discussionStagePrompt(w.Input) + memories,
+		SystemPrompt:       memories,
 		Input:              string(raw),
 		ToolSet:            "negotiation_discussion",
 		ValidateText: func(text string) error {

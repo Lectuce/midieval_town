@@ -47,6 +47,70 @@ type breakerState struct {
 	probing  bool
 }
 
+func (e *Engine) promptCacheEnabled() bool {
+	e.breakerMu.Lock()
+	defer e.breakerMu.Unlock()
+	return e.config.EnablePromptCache && !e.cacheControlRejected
+}
+
+func (e *Engine) rejectPromptCache() {
+	e.breakerMu.Lock()
+	defer e.breakerMu.Unlock()
+	e.cacheControlRejected = true
+}
+
+func stripCacheControl(p anthropic.MessageNewParams) anthropic.MessageNewParams {
+	if len(p.System) > 0 {
+		sys := make([]anthropic.TextBlockParam, len(p.System))
+		copy(sys, p.System)
+		for i := range sys {
+			sys[i].CacheControl = anthropic.CacheControlEphemeralParam{}
+		}
+		p.System = sys
+	}
+	if len(p.Tools) > 0 {
+		tools := make([]anthropic.ToolUnionParam, len(p.Tools))
+		copy(tools, p.Tools)
+		for i := range tools {
+			if tools[i].OfTool != nil {
+				t := *tools[i].OfTool
+				t.CacheControl = anthropic.CacheControlEphemeralParam{}
+				tools[i].OfTool = &t
+			}
+		}
+		p.Tools = tools
+	}
+	return p
+}
+
+func hasCacheControl(p anthropic.MessageNewParams) bool {
+	for _, s := range p.System {
+		if s.CacheControl.Type != "" {
+			return true
+		}
+	}
+	for _, t := range p.Tools {
+		if t.OfTool != nil && t.OfTool.CacheControl.Type != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func isCacheControlUnsupportedError(err error) bool {
+	var api *anthropic.Error
+	if !errors.As(err, &api) || api.StatusCode != 400 {
+		return false
+	}
+	if strings.Contains(strings.ToLower(api.RawJSON()), "cache_control") {
+		return true
+	}
+	if api.Request != nil && api.Response != nil {
+		return strings.Contains(strings.ToLower(api.Error()), "cache_control")
+	}
+	return false
+}
+
 func (e *Engine) canTryModel(name string) bool {
 	e.breakerMu.Lock()
 	defer e.breakerMu.Unlock()
@@ -220,6 +284,15 @@ func (e *Engine) generate(ctx context.Context, req TurnRequest, p anthropic.Mess
 				err = callCtx.Err()
 			}
 			cancel()
+			if err != nil && isCacheControlUnsupportedError(err) && hasCacheControl(p) {
+				e.rejectPromptCache()
+				p = stripCacheControl(p)
+				if b.calls > 0 {
+					b.calls--
+				}
+				attempt--
+				continue
+			}
 			if err == nil {
 				if result == nil {
 					err = invalidOutput{}
@@ -245,6 +318,15 @@ func (e *Engine) generate(ctx context.Context, req TurnRequest, p anthropic.Mess
 						err = invalidOutput{}
 					}
 				}
+			}
+			if err != nil && isCacheControlUnsupportedError(err) && hasCacheControl(p) {
+				e.rejectPromptCache()
+				p = stripCacheControl(p)
+				if b.calls > 0 {
+					b.calls--
+				}
+				attempt--
+				continue
 			}
 			if err == nil {
 				e.recordModel(name, false)

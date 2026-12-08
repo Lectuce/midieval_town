@@ -35,8 +35,9 @@ type Engine struct {
 	config          Config
 	toolDefinitions map[string][]anthropic.ToolUnionParam
 	toolHandlers    map[string]map[string]ToolHandler
-	breakerMu       sync.Mutex
-	breakers        map[string]breakerState
+	breakerMu              sync.Mutex
+	breakers               map[string]breakerState
+	cacheControlRejected   bool
 }
 
 func New(model Model,

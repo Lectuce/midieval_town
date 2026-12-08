@@ -27,10 +27,11 @@ func (e *Engine) RunTurn(ctx context.Context, req TurnRequest) (TurnResult, erro
 	if req.StaticSystemPrompt == "" && req.SystemPrompt == "" {
 		return TurnResult{}, fmt.Errorf("system prompt is required")
 	}
+	useCache := e.promptCacheEnabled()
 	var systemBlocks []anthropic.TextBlockParam
 	if req.StaticSystemPrompt != "" {
 		b := anthropic.TextBlockParam{Text: req.StaticSystemPrompt}
-		if e.config.EnablePromptCache {
+		if useCache {
 			b.CacheControl = anthropic.NewCacheControlEphemeralParam()
 		}
 		systemBlocks = append(systemBlocks, b)
@@ -65,6 +66,15 @@ func (e *Engine) RunTurn(ctx context.Context, req TurnRequest) (TurnResult, erro
 		allowedSet, tools := filterAllowedTools(toolParams, req.AllowedTools)
 
 		started := time.Now()
+
+		if useCache && len(tools) > 0 {
+			if last := tools[len(tools)-1].OfTool; last != nil {
+				copied := *last
+				copied.CacheControl = anthropic.NewCacheControlEphemeralParam()
+				tools = append([]anthropic.ToolUnionParam(nil), tools...)
+				tools[len(tools)-1].OfTool = &copied
+			}
+		}
 
 		params := anthropic.MessageNewParams{
 			MaxTokens: e.config.MaxTokens,

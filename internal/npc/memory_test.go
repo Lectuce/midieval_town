@@ -142,16 +142,22 @@ func TestPromptStaticPrefixSharedAcrossCharactersAndActivities(t *testing.T) {
 			ActorID:        "merchant",
 			AllowedActions: []string{"withdraw"},
 			Self:           &negotiation.DiscussionSelf{Name: "马丁", Persona: longPersona},
+			SourceEventID:  "src-ev-1",
 		},
 	}
 	if _, err := a.RespondToDiscussion(ctx, work); err != nil {
 		t.Fatal(err)
 	}
-	if len(m.last.System) != 2 || work.Input.Self.Persona != longPersona {
-		t.Fatalf("expected 2 system blocks and unmutated caller input")
+	if len(m.last.System) != 1 || work.Input.Self.Persona != longPersona {
+		t.Fatalf("expected 1 system block and unmutated caller input, got len=%d", len(m.last.System))
 	}
 	rawMsg, _ := json.Marshal(m.last.Messages)
 	if strings.Contains(string(rawMsg), "第二段闲聊人设") {
 		t.Fatalf("long multi-paragraph persona was not compacted in discussion input: %s", string(rawMsg))
+	}
+	actorIdx := strings.Index(string(rawMsg), "actor_id")
+	sourceIdx := strings.Index(string(rawMsg), "source_event_id")
+	if actorIdx < 0 || sourceIdx < 0 || actorIdx > sourceIdx {
+		t.Fatalf("expected stable actor_id before dynamic source_event_id, got: %s", string(rawMsg))
 	}
 }
