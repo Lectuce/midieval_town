@@ -17,6 +17,27 @@ type discussionToolModel struct {
 	seen  []anthropic.MessageNewParams
 }
 
+func TestDiscussionPromptReusesWorkerContextAcrossStages(t *testing.T) {
+	in := gamenegotiation.DiscussionInput{
+		ActorID: "blacksmith", Kind: gamenegotiation.DiscussionClarify,
+		Self: &gamenegotiation.DiscussionSelf{Name: "罗兰"}, AvailableMethods: repair.RepairMethods(),
+	}
+	clarify, err := json.Marshal(compactDiscussionInput(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Kind = gamenegotiation.DiscussionCounter
+	in.Autonomous = true
+	counter, err := json.Marshal(compactDiscussionInput(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix, _, ok := strings.Cut(string(clarify), `,"autonomous":`)
+	if !ok || !strings.Contains(prefix, `"available_methods":`) || !strings.Contains(prefix, `"self":`) || !strings.HasPrefix(string(counter), prefix+`,"autonomous":`) {
+		t.Fatal("worker context should precede the mode and stage")
+	}
+}
+
 func (m *discussionToolModel) Generate(_ context.Context, p anthropic.MessageNewParams) (*anthropic.Message, error) {
 	m.seen = append(m.seen, p)
 	raw, _ := json.Marshal(m.reply)

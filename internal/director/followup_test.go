@@ -18,6 +18,49 @@ type followupRetryModel struct {
 	calls int
 }
 
+func TestFollowupPromptPreservesWorkWithStablePrefix(t *testing.T) {
+	for _, phase := range []string{"payer", "carrier", "director"} {
+		work := transport.FollowupWork{
+			Options: []transport.TransportOffer{{NPC: "porter"}}, GameTime: "08:00",
+			State: transport.Followup{World: "w", Meeting: "m", Phase: phase, Revision: 1}, Snapshot: "private",
+		}
+		switch phase {
+		case "payer":
+			work.Actor, work.Persona = "merchant", "马丁"
+			work.OwnRepairNeed = json.RawMessage(`{"revision":3}`)
+			work.Coins = 5
+		case "carrier":
+			work.Actor, work.Persona = "porter", "奥托"
+		case "director":
+			work.Actor = "town-director"
+			work.AllowedCandidates = []string{"porter"}
+		}
+		raw, err := marshalFollowupInput(work)
+		if err != nil {
+			t.Fatal(err)
+		}
+		original, err := json.Marshal(work)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got, want map[string]json.RawMessage
+		if json.Unmarshal(raw, &got) != nil || json.Unmarshal(original, &want) != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s prompt changed work fields: %s", phase, raw)
+		}
+		next := work
+		next.State.Revision++
+		next.GameTime = "08:10"
+		nextRaw, err := marshalFollowupInput(next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		prefix, _, ok := strings.Cut(string(raw), `,"state":`)
+		if !ok || !strings.Contains(prefix, `"options":`) || !strings.HasPrefix(string(nextRaw), prefix+`,"state":`) {
+			t.Fatalf("%s did not reuse role and options before state changes", phase)
+		}
+	}
+}
+
 func (m *followupRetryModel) Generate(_ context.Context, _ anthropic.MessageNewParams) (*anthropic.Message, error) {
 	m.calls++
 	text := `{"action":"contact","candidate":"奥托","reason":"首次误填中文名"}`
@@ -134,6 +177,12 @@ func TestFollowupAndDirectorSplitToolsAreStaticAndValid(t *testing.T) {
 	reqBytes, _ := json.Marshal(m.seen[0])
 	if !strings.Contains(string(reqBytes), `"constraint_check"`) {
 		t.Fatalf("expected constraint_check in schema: %s", reqBytes)
+	}
+	inputText := m.seen[0].Messages[0].Content[0].OfText.Text
+	idxActor := strings.Index(inputText, `"actor"`)
+	idxState := strings.Index(inputText, `"state"`)
+	if idxActor < 0 || idxState < 0 || idxActor >= idxState {
+		t.Fatalf("expected actor before state in followup model input: %s", inputText)
 	}
 
 	// Director discussion split tools check: request_counteroffer fixes target & goal.

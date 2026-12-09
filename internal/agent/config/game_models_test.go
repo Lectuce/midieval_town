@@ -3,6 +3,10 @@ package config
 import "testing"
 
 func TestGameModelTierDefaultsAndOverrides(t *testing.T) {
+	t.Setenv("PROMPT_CACHE_CONTROL", "")
+	t.Setenv("STRUCTURED_TOOL_CHOICE", "")
+	t.Setenv("STRUCTURED_OUTPUT_SCHEMA", "")
+	t.Setenv("MODEL_ATTEMPT_TIMEOUT", "")
 	t.Setenv("MODEL", "baseline")
 	t.Setenv("FALLBACK_MODEL", "backup")
 	t.Setenv("NPC_CHAT_MODEL", "fast")

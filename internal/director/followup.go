@@ -182,13 +182,32 @@ func followupStructuredSpec(phase string) *engine.StructuredOutputSpec {
 	}
 }
 
+// Keep the model's reusable role context ahead of changing offers and counters.
+// FollowupWork itself keeps its encoding for the game's snapshot comparison.
+func marshalFollowupInput(w transport.FollowupWork) ([]byte, error) {
+	return json.Marshal(struct {
+		Actor             string                     `json:"actor"`
+		Persona           string                     `json:"persona,omitempty"`
+		OwnRepairNeed     json.RawMessage            `json:"own_repair_need,omitempty"`
+		Options           []transport.TransportOffer `json:"options"`
+		AllowedCandidates []string                   `json:"allowed_candidates,omitempty"`
+		Coins             int64                      `json:"own_coins,omitempty"`
+		State             transport.Followup         `json:"state"`
+		GameTime          string                     `json:"game_time"`
+	}{
+		Actor: w.Actor, Persona: w.Persona, OwnRepairNeed: w.OwnRepairNeed,
+		Options: w.Options, AllowedCandidates: w.AllowedCandidates, Coins: w.Coins,
+		State: w.State, GameTime: w.GameTime,
+	})
+}
+
 func (s *Service) RespondToFollowup(ctx context.Context, w transport.FollowupWork) (transport.FollowupDecision, error) {
 	e, kind, toolset, prompt := s.NPCEngine, "npc", "negotiation_discussion", npcFollowupPrompt
 	if w.State.Phase == "director" {
 		e, kind, toolset, prompt = s.Engine, "director", "director", directorFollowupPrompt
 	}
 	var decision transport.FollowupDecision
-	raw, err := json.Marshal(w)
+	raw, err := marshalFollowupInput(w)
 	if err == nil && e == nil {
 		err = fmt.Errorf("followup engine unavailable")
 	}
