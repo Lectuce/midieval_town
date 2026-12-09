@@ -10,9 +10,10 @@ import (
 )
 
 func capabilitiesForModel(model string) engine.ProviderCapabilities {
+	isClaude := strings.Contains(strings.ToLower(model), "claude")
 	cap := engine.ProviderCapabilities{
-		SupportsExplicitCache:    strings.Contains(strings.ToLower(model), "claude"),
-		SupportsForcedToolChoice: true,
+		SupportsExplicitCache:    isClaude,
+		SupportsForcedToolChoice: isClaude,
 		SupportsOutputSchema:     false,
 	}
 	switch raw := strings.TrimSpace(os.Getenv("PROMPT_CACHE_CONTROL")); {
@@ -21,7 +22,10 @@ func capabilitiesForModel(model string) engine.ProviderCapabilities {
 	case strings.EqualFold(raw, "false") || raw == "0":
 		cap.SupportsExplicitCache = false
 	}
-	if raw := strings.TrimSpace(os.Getenv("STRUCTURED_TOOL_CHOICE")); strings.EqualFold(raw, "false") || raw == "0" {
+	switch raw := strings.TrimSpace(os.Getenv("STRUCTURED_TOOL_CHOICE")); {
+	case strings.EqualFold(raw, "true") || raw == "1":
+		cap.SupportsForcedToolChoice = true
+	case strings.EqualFold(raw, "false") || raw == "0":
 		cap.SupportsForcedToolChoice = false
 	}
 	if raw := strings.TrimSpace(os.Getenv("STRUCTURED_OUTPUT_SCHEMA")); strings.EqualFold(raw, "true") || raw == "1" {

@@ -86,23 +86,12 @@ func (a *Agent) RespondToNegotiation(
 		根据自己的人设、当前活动和这次邀请决定 accept_invitation 或 decline_invitation。
 		不要为了制造冲突而拒绝，也不要默认必须接受；不得编造新的工作、时间限制或他人态度。
 		接受邀请不等于接受报价、同意付款、开工或已经到场，不得讨论尚未收到的具体报价条款。
-		speech 是对玩家说的一两句自然台词，使用角色口吻，不谈系统字段。`,
+		speech 是对玩家说的一两句自然台词，使用角色口吻，不谈系统字段。
+		若当前提供了动作工具（accept_invitation / decline_invitation），请调用对应工具；否则只输出单个合法 JSON 对象：{"action":"accept_invitation"|"decline_invitation","speech":"不超过256字的简体中文自然台词"}，不要输出 markdown 代码块或额外字段。`,
 		SystemPrompt: a.memoryPrompt(ctx, n.WorldID, n.PlayerID, character.ID, "玩家邀请我与"+counterpart+"商量货车维修"),
 		Input:        string(input),
 		ToolSet:      "negotiation_invitation",
-		StructuredOutput: &engine.StructuredOutputSpec{
-			ToolName:    "submit_invitation_decision",
-			Description: "提交是否接受维修会面邀请的决定和角色台词",
-			Schema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"action": map[string]any{"type": "string", "enum": []string{"accept_invitation", "decline_invitation"}},
-					"speech": map[string]any{"type": "string", "maxLength": 256},
-				},
-				"required":             []string{"action", "speech"},
-				"additionalProperties": false,
-			},
-		},
+		StructuredOutput: invitationStructuredSpec(),
 		ValidateText: func(text string) error { _, err := decodeInvitationDecision(text); return err },
 	})
 	if err != nil {
@@ -117,6 +106,38 @@ func (a *Agent) RespondToNegotiation(
 	}
 
 	return decodeInvitationDecision(result.Text)
+}
+
+func invitationStructuredSpec() *engine.StructuredOutputSpec {
+	schemaFor := func(checkDesc string) map[string]any {
+		return map[string]any{
+			"type": "object",
+			"properties": engine.OrderedSchemaProperties{
+				{Name: "constraint_check", Schema: map[string]any{"type": "string", "maxLength": 256, "description": checkDesc}},
+				{Name: "speech", Schema: map[string]any{"type": "string", "maxLength": 256}},
+			},
+			"required":             []string{"constraint_check", "speech"},
+			"additionalProperties": false,
+		}
+	}
+	return &engine.StructuredOutputSpec{
+		Tools: []engine.StructuredOutputTool{
+			{
+				Name:        "accept_invitation",
+				Description: "愿意参加在铁匠铺当面商量货车维修的会面",
+				Schema:      schemaFor("核对人设与当前活动是否愿意到场会面，且不提前讨论未收到报价"),
+				FixedFields: map[string]any{"action": "accept_invitation"},
+				StripFields: []string{"constraint_check"},
+			},
+			{
+				Name:        "decline_invitation",
+				Description: "拒绝参加此次会面邀请",
+				Schema:      schemaFor("说明拒绝参加会面邀请的真实人设或活动理由"),
+				FixedFields: map[string]any{"action": "decline_invitation"},
+				StripFields: []string{"constraint_check"},
+			},
+		},
+	}
 }
 
 func decodeInvitationDecision(text string) (gamenegotiation.InvitationDecision, error) {

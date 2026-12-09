@@ -461,3 +461,137 @@ func TestStructuredOutputForcedToolChoiceAnd400Fallback(t *testing.T) {
 		t.Fatalf("expected stripped tool_choice retry on call 2, got len=%d", len(seen))
 	}
 }
+
+func TestStructuredOutputMultiToolOrderTransformAndFallback(t *testing.T) {
+	spec := &StructuredOutputSpec{
+		Tools: []StructuredOutputTool{
+			{
+				Name:        "ask_question",
+				Description: "ask counterpart",
+				Schema: map[string]any{
+					"type": "object",
+					"properties": OrderedSchemaProperties{
+						{Name: "constraint_check", Schema: map[string]any{"type": "string"}},
+						{Name: "question", Schema: map[string]any{"type": "string"}},
+					},
+					"required":             []string{"constraint_check", "question"},
+					"additionalProperties": false,
+				},
+				FixedFields: map[string]any{"action": "ask_question", "target": "merchant"},
+				CopyFields:  map[string]string{"speech": "question"},
+				StripFields: []string{"constraint_check"},
+			},
+			{
+				Name:        "stop",
+				Description: "stop",
+				Schema: map[string]any{
+					"type": "object",
+					"properties": OrderedSchemaProperties{
+						{Name: "constraint_check", Schema: map[string]any{"type": "string"}},
+						{Name: "reason", Schema: map[string]any{"type": "string"}},
+					},
+					"required":             []string{"constraint_check", "reason"},
+					"additionalProperties": false,
+				},
+				FixedFields: map[string]any{"action": "stop"},
+				StripFields: []string{"constraint_check"},
+			},
+		},
+	}
+
+	var seen []anthropic.MessageNewParams
+	rejectToolChoice := false
+	m := &policyModel{fn: func(_ context.Context, p anthropic.MessageNewParams, _ func(string) error) (*anthropic.Message, error) {
+		seen = append(seen, p)
+		if rejectToolChoice && p.ToolChoice.OfAny != nil {
+			var tcErr anthropic.Error
+			if err := json.Unmarshal([]byte(`{"type":"error","error":{"type":"invalid_request_error","message":"unsupported tool_choice"}}`), &tcErr); err != nil {
+				t.Fatal(err)
+			}
+			tcErr.StatusCode = 400
+			return nil, &tcErr
+		}
+		if p.ToolChoice.OfAny != nil {
+			var msg anthropic.Message
+			if err := json.Unmarshal([]byte(`{"id":"m1","type":"message","role":"assistant","model":"small","stop_reason":"tool_use","content":[{"type":"tool_use","id":"t1","name":"ask_question","input":{"constraint_check":"missing deadline","question":"什么时候要用车？"}}],"usage":{"input_tokens":1,"output_tokens":1}}`), &msg); err != nil {
+				t.Fatal(err)
+			}
+			return &msg, nil
+		}
+		var msg anthropic.Message
+		if err := json.Unmarshal([]byte(`{"id":"m2","type":"message","role":"assistant","model":"small","stop_reason":"end_turn","content":[{"type":"text","text":"{\"action\":\"stop\",\"reason\":\"ok\"}"}],"usage":{"input_tokens":1,"output_tokens":1}}`), &msg); err != nil {
+			t.Fatal(err)
+		}
+		return &msg, nil
+	}}
+
+	e, err := New(m, Config{
+		Model:               "small",
+		MaxTokens:           100,
+		MaxRounds:           1,
+		MaxModelRetries:     1,
+		MaxModelCalls:       5,
+		RetryBaseDelay:      time.Millisecond,
+		AttemptTimeout:      time.Second,
+		TurnTimeout:         time.Second,
+		DefaultCapabilities: ProviderCapabilities{SupportsForcedToolChoice: true, SupportsExplicitCache: true},
+	},
+		map[string][]anthropic.ToolUnionParam{"director": {}},
+		map[string]map[string]ToolHandler{"director": {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := TurnRequest{
+		StaticSystemPrompt: "RULES",
+		Input:              "{}",
+		ToolSet:            "director",
+		StructuredOutput:   spec,
+		ValidateText: func(text string) error {
+			var obj map[string]any
+			if err := json.Unmarshal([]byte(text), &obj); err != nil {
+				return err
+			}
+			if _, hasCheck := obj["constraint_check"]; hasCheck {
+				return errors.New("constraint_check should have been stripped")
+			}
+			return nil
+		},
+	}
+
+	res, err := e.RunTurn(context.Background(), req)
+	if err != nil {
+		t.Fatalf("expected multi-tool run to succeed, got %v", err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(res.Text), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded["action"] != "ask_question" || decoded["target"] != "merchant" || decoded["speech"] != "什么时候要用车？" {
+		t.Fatalf("unexpected transformed output: %+v", decoded)
+	}
+	if len(seen) != 1 || seen[0].ToolChoice.OfAny == nil || len(seen[0].Tools) != 2 {
+		t.Fatalf("expected OfAny with 2 tools, got %+v", seen)
+	}
+	if seen[0].Tools[0].OfTool.CacheControl.Type != "" || seen[0].Tools[1].OfTool.CacheControl.Type == "" {
+		t.Fatalf("expected explicit cache anchor only on last tool, got %+v", seen[0].Tools)
+	}
+	rawParams, err := json.Marshal(seen[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	idxCheck := strings.Index(string(rawParams), `"constraint_check"`)
+	idxQuestion := strings.Index(string(rawParams), `"question"`)
+	if idxCheck < 0 || idxQuestion < 0 || idxCheck >= idxQuestion {
+		t.Fatalf("expected constraint_check before question in JSON schema, got %s", rawParams)
+	}
+
+	rejectToolChoice = true
+	res, err = e.RunTurn(context.Background(), req)
+	if err != nil || !strings.Contains(res.Text, `"stop"`) {
+		t.Fatalf("expected automatic fallback after OfAny tool_choice 400, got res=%+v err=%v", res, err)
+	}
+	if len(seen) != 3 || seen[2].ToolChoice.OfAny != nil || len(seen[2].Tools) != 0 {
+		t.Fatalf("expected stripped OfAny retry on call 2, got %+v", seen[2])
+	}
+}

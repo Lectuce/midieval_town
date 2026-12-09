@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -100,24 +101,41 @@ func (e *Engine) rejectCapability(modelName, capName string) bool {
 	return changed
 }
 
-func buildStructuredTool(spec *StructuredOutputSpec) anthropic.ToolParam {
+func buildStructuredTools(spec *StructuredOutputSpec) []StructuredOutputTool {
+	if spec == nil {
+		return nil
+	}
+	if len(spec.Tools) > 0 {
+		return spec.Tools
+	}
+	if spec.ToolName != "" {
+		return []StructuredOutputTool{{
+			Name:        spec.ToolName,
+			Description: spec.Description,
+			Schema:      spec.Schema,
+		}}
+	}
+	return nil
+}
+
+func buildStructuredTool(tool StructuredOutputTool) anthropic.ToolParam {
 	var props any
 	var reqFields []string
 	var extras map[string]any
-	if spec.Schema != nil {
-		if p, ok := spec.Schema["properties"]; ok {
+	if tool.Schema != nil {
+		if p, ok := tool.Schema["properties"]; ok {
 			props = p
 		}
-		if r, ok := spec.Schema["required"].([]string); ok {
+		if r, ok := tool.Schema["required"].([]string); ok {
 			reqFields = r
 		}
-		if ap, ok := spec.Schema["additionalProperties"]; ok {
+		if ap, ok := tool.Schema["additionalProperties"]; ok {
 			extras = map[string]any{"additionalProperties": ap}
 		}
 	}
 	return anthropic.ToolParam{
-		Name:        spec.ToolName,
-		Description: anthropic.String(spec.Description),
+		Name:        tool.Name,
+		Description: anthropic.String(tool.Description),
 		InputSchema: anthropic.ToolInputSchemaParam{
 			Properties:  props,
 			Required:    reqFields,
@@ -151,17 +169,32 @@ func applyCapabilities(base anthropic.MessageNewParams, req TurnRequest, cap Pro
 		p.Tools = tools
 	}
 	if req.StructuredOutput != nil && len(p.Tools) == 0 {
-		if cap.SupportsForcedToolChoice && req.StructuredOutput.ToolName != "" {
-			tool := buildStructuredTool(req.StructuredOutput)
-			if cap.SupportsExplicitCache {
-				tool.CacheControl = anthropic.NewCacheControlEphemeralParam()
+		specTools := buildStructuredTools(req.StructuredOutput)
+		if cap.SupportsForcedToolChoice && len(specTools) > 0 {
+			tools := make([]anthropic.ToolUnionParam, 0, len(specTools))
+			for _, specTool := range specTools {
+				tool := buildStructuredTool(specTool)
+				tools = append(tools, anthropic.ToolUnionParam{OfTool: &tool})
 			}
-			p.Tools = []anthropic.ToolUnionParam{{OfTool: &tool}}
-			p.ToolChoice = anthropic.ToolChoiceUnionParam{
-				OfTool: &anthropic.ToolChoiceToolParam{
-					Name:                   req.StructuredOutput.ToolName,
-					DisableParallelToolUse: anthropic.Bool(true),
-				},
+			if cap.SupportsExplicitCache && len(tools) > 0 {
+				last := *tools[len(tools)-1].OfTool
+				last.CacheControl = anthropic.NewCacheControlEphemeralParam()
+				tools[len(tools)-1].OfTool = &last
+			}
+			p.Tools = tools
+			if len(specTools) == 1 {
+				p.ToolChoice = anthropic.ToolChoiceUnionParam{
+					OfTool: &anthropic.ToolChoiceToolParam{
+						Name:                   specTools[0].Name,
+						DisableParallelToolUse: anthropic.Bool(true),
+					},
+				}
+			} else {
+				p.ToolChoice = anthropic.ToolChoiceUnionParam{
+					OfAny: &anthropic.ToolChoiceAnyParam{
+						DisableParallelToolUse: anthropic.Bool(true),
+					},
+				}
 			}
 		} else if cap.SupportsOutputSchema && len(req.StructuredOutput.Schema) > 0 {
 			p.OutputConfig = anthropic.OutputConfigParam{
@@ -174,13 +207,52 @@ func applyCapabilities(base anthropic.MessageNewParams, req TurnRequest, cap Pro
 	return p
 }
 
+func normalizeStructuredToolInput(raw string, tool StructuredOutputTool) string {
+	if len(tool.FixedFields) == 0 && len(tool.CopyFields) == 0 && len(tool.StripFields) == 0 {
+		return raw
+	}
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(raw), &obj); err != nil {
+		return raw
+	}
+	if obj == nil {
+		obj = make(map[string]any)
+	}
+	for _, k := range tool.StripFields {
+		delete(obj, k)
+	}
+	for dst, src := range tool.CopyFields {
+		if v, ok := obj[src]; ok {
+			obj[dst] = v
+		}
+	}
+	for k, v := range tool.FixedFields {
+		obj[k] = v
+	}
+	encoded, err := json.Marshal(obj)
+	if err != nil {
+		return raw
+	}
+	return string(encoded)
+}
+
 func extractStructuredToolText(r *anthropic.Message, spec *StructuredOutputSpec) (string, bool) {
 	if r == nil || spec == nil || r.StopReason != anthropic.StopReasonToolUse {
 		return "", false
 	}
+	specTools := buildStructuredTools(spec)
+	if len(specTools) == 0 {
+		return "", false
+	}
+	byName := make(map[string]StructuredOutputTool, len(specTools))
+	for _, t := range specTools {
+		byName[t.Name] = t
+	}
 	for _, b := range r.Content {
-		if b.Type == "tool_use" && b.Name == spec.ToolName {
-			return strings.TrimSpace(string(b.Input)), true
+		if b.Type == "tool_use" {
+			if tool, ok := byName[b.Name]; ok {
+				return normalizeStructuredToolInput(strings.TrimSpace(string(b.Input)), tool), true
+			}
 		}
 	}
 	return "", false
@@ -212,7 +284,7 @@ func classifyUnsupportedCapability(err error, p anthropic.MessageNewParams) stri
 	if hasCacheControl(p) && strings.Contains(body, "cache_control") {
 		return "cache_control"
 	}
-	if p.ToolChoice.OfTool != nil && strings.Contains(body, "tool_choice") {
+	if (p.ToolChoice.OfTool != nil || p.ToolChoice.OfAny != nil) && strings.Contains(body, "tool_choice") {
 		return "tool_choice"
 	}
 	if len(p.OutputConfig.Format.Schema) > 0 && (strings.Contains(body, "output_config") || strings.Contains(body, "json_schema") || strings.Contains(body, "response_format")) {

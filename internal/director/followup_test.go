@@ -3,9 +3,13 @@ package director
 import (
 	"context"
 	"encoding/json"
+	"reflect"
+	"strings"
 	"testing"
 
 	"cybertown/internal/agent/engine"
+	gamenegotiation "cybertown/internal/game/negotiation"
+	"cybertown/internal/game/repair"
 	"cybertown/internal/game/transport"
 	"github.com/anthropics/anthropic-sdk-go"
 )
@@ -68,5 +72,126 @@ func TestRespondToFollowupRetriesInvalidCandidateInValidateText(t *testing.T) {
 	}
 	if d.Candidate != "porter" || m.calls != 2 {
 		t.Fatalf("expected candidate=porter after 2 calls, got %+v calls=%d", d, m.calls)
+	}
+}
+
+type capturedToolModel struct {
+	reply map[string]any
+	seen  []anthropic.MessageNewParams
+}
+
+func (m *capturedToolModel) Generate(_ context.Context, p anthropic.MessageNewParams) (*anthropic.Message, error) {
+	m.seen = append(m.seen, p)
+	raw, _ := json.Marshal(m.reply)
+	var msg anthropic.Message
+	err := json.Unmarshal(raw, &msg)
+	return &msg, err
+}
+
+func TestFollowupAndDirectorSplitToolsAreStaticAndValid(t *testing.T) {
+	s1, _ := json.Marshal(followupStructuredSpec("director"))
+	s2, _ := json.Marshal(followupStructuredSpec("director"))
+	if string(s1) != string(s2) {
+		t.Fatalf("expected deterministic static followup spec")
+	}
+
+	m := &capturedToolModel{
+		reply: map[string]any{
+			"id": "m1", "type": "message", "role": "assistant", "stop_reason": "tool_use",
+			"content": []map[string]any{{
+				"type": "tool_use",
+				"id":   "t1",
+				"name": "followup_stop",
+				"input": map[string]any{
+					"constraint_check": "porter 90分钟超过09:00截止时间",
+					"reason":           "所有可用运力均超过截止时间，停止。",
+				},
+			}},
+		},
+	}
+	e, err := engine.New(m, engine.Config{
+		Model:               "claude-test",
+		MaxTokens:           256,
+		MaxRounds:           1,
+		MaxModelRetries:     0,
+		DefaultCapabilities: engine.ProviderCapabilities{SupportsForcedToolChoice: true},
+	}, map[string][]anthropic.ToolUnionParam{"director": {}}, map[string]map[string]engine.ToolHandler{"director": {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{Engine: e}
+	d, err := svc.RespondToFollowup(context.Background(), transport.FollowupWork{
+		State:   transport.Followup{World: "w", Meeting: "m", Phase: "director", Revision: 1},
+		Actor:   "town-director",
+		Options: []transport.TransportOffer{{NPC: "porter", Name: "奥托"}},
+	})
+	if err != nil {
+		t.Fatalf("followup_stop tool call failed: %v", err)
+	}
+	if d.Action != "stop" || d.Candidate != "" {
+		t.Fatalf("expected stop with empty candidate, got %+v", d)
+	}
+	reqBytes, _ := json.Marshal(m.seen[0])
+	if !strings.Contains(string(reqBytes), `"constraint_check"`) {
+		t.Fatalf("expected constraint_check in schema: %s", reqBytes)
+	}
+
+	// Director discussion split tools check: request_counteroffer fixes target & goal.
+	dirModel := &capturedToolModel{
+		reply: map[string]any{
+			"id": "m2", "type": "message", "role": "assistant", "stop_reason": "tool_use",
+			"content": []map[string]any{{
+				"type": "tool_use",
+				"id":   "t2",
+				"name": "request_counteroffer",
+				"input": map[string]any{
+					"constraint_check":   "有新信息，可请罗兰重新报价",
+					"source_event_id":    "ev-2",
+					"evidence_event_ids": []string{"ev-1", "ev-2"},
+					"topic":              "price",
+					"question":           "罗兰，马丁已公开预算上限，能否给一个更优惠的报价？",
+					"purpose":            "基于新预算条件请求重新报价",
+					"reason":             "马丁披露预算信息，可探索更便宜方案。",
+				},
+			}},
+		},
+	}
+	dirEngine, err := engine.New(dirModel, engine.Config{
+		Model:               "claude-test",
+		MaxTokens:           256,
+		MaxRounds:           1,
+		MaxModelRetries:     0,
+		DefaultCapabilities: engine.ProviderCapabilities{SupportsForcedToolChoice: true},
+	}, map[string][]anthropic.ToolUnionParam{"director": {}}, map[string]map[string]engine.ToolHandler{"director": {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirSvc := &Service{Engine: dirEngine}
+	policy := gamenegotiation.DefaultRepairScenarioPolicy()
+	work := gamenegotiation.DiscussionWork{
+		Negotiation: gamenegotiation.Negotiation{ID: "neg-1", WorldID: "w", PlayerID: "p"},
+		EventID:     "ev-3",
+		Input: gamenegotiation.DiscussionInput{
+			Kind:               gamenegotiation.DiscussionDirector,
+			ActorID:            "town-director",
+			Topic:              "price",
+			SourceEventID:      "ev-2",
+			DisputeEventID:     "ev-1",
+			InformationVersion: "v2",
+			Policy:             &policy,
+			Proposal:           repair.RepairProposal{ID: "prop-1", NeedRevision: 1},
+			History: []gamenegotiation.DiscussionLine{
+				{EventID: "ev-1", SourceKind: "npc", Actor: "merchant", Action: "request_change", Speech: "太贵了"},
+				{EventID: "ev-2", SourceKind: "npc", Actor: "merchant", Action: "clarify", Speech: "最多20币"},
+			},
+			AllowedActions: []string{"ask_clarification", "request_counteroffer", "end"},
+		},
+	}
+	dec, err := dirSvc.PlanDiscussion(context.Background(), work)
+	if err != nil {
+		t.Fatalf("PlanDiscussion failed: %v", err)
+	}
+	if dec.Action != "request_counteroffer" || dec.Target != "blacksmith" || dec.Goal != "revised_terms" || !reflect.DeepEqual(dec.EvidenceEventIDs, []string{"ev-1", "ev-2"}) {
+		t.Fatalf("unexpected director decision: %+v", dec)
 	}
 }

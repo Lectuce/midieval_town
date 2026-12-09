@@ -10,24 +10,32 @@ func TestGameModelTierDefaultsAndOverrides(t *testing.T) {
 	t.Setenv("DIRECTOR_MODEL", "reasoner")
 	t.Setenv("DIRECTOR_FALLBACK_MODEL", "reasoner-backup")
 	c, err := GameEngineConfig([]string{"npc", "director"}, 100, 1, 0)
-	if err != nil || c.EnablePromptCache || !c.DefaultCapabilities.SupportsForcedToolChoice || c.Routes["npc"].Model != "fast" || c.Routes["npc"].Fallback != "backup" || c.Routes["director"].Model != "reasoner" || c.Routes["director"].Fallback != "reasoner-backup" {
+	if err != nil || c.EnablePromptCache || c.DefaultCapabilities.SupportsForcedToolChoice || c.Routes["npc"].Model != "fast" || c.Routes["npc"].Fallback != "backup" || c.Routes["director"].Model != "reasoner" || c.Routes["director"].Fallback != "reasoner-backup" {
 		t.Fatal(c, err)
 	}
+	t.Setenv("STRUCTURED_TOOL_CHOICE", "true")
+	c, err = GameEngineConfig([]string{"npc"}, 100, 1, 0)
+	if err != nil || !c.DefaultCapabilities.SupportsForcedToolChoice || !c.Routes["npc"].Capabilities.SupportsForcedToolChoice {
+		t.Fatal("expected STRUCTURED_TOOL_CHOICE=true to enable forced tool choice", c, err)
+	}
+	t.Setenv("STRUCTURED_TOOL_CHOICE", "")
 	t.Setenv("PROMPT_CACHE_CONTROL", "true")
 	c, err = GameEngineConfig([]string{"npc"}, 100, 1, 0)
 	if err != nil || !c.EnablePromptCache || !c.Routes["npc"].Capabilities.SupportsExplicitCache {
 		t.Fatal("expected PROMPT_CACHE_CONTROL=true to enable prompt cache", c, err)
 	}
 	t.Setenv("PROMPT_CACHE_CONTROL", "false")
+	t.Setenv("STRUCTURED_TOOL_CHOICE", "false")
 	t.Setenv("NPC_CHAT_MODEL", "claude-3-5-sonnet")
 	c, err = GameEngineConfig([]string{"npc"}, 100, 1, 0)
-	if err != nil || c.EnablePromptCache {
-		t.Fatal("expected PROMPT_CACHE_CONTROL=false to override claude cache default", c, err)
+	if err != nil || c.EnablePromptCache || c.Routes["npc"].Capabilities.SupportsForcedToolChoice {
+		t.Fatal("expected explicit env overrides to disable claude cache and tool choice defaults", c, err)
 	}
 	t.Setenv("PROMPT_CACHE_CONTROL", "")
+	t.Setenv("STRUCTURED_TOOL_CHOICE", "")
 	c, err = GameEngineConfig([]string{"npc"}, 100, 1, 0)
-	if err != nil || !c.Routes["npc"].Capabilities.SupportsExplicitCache {
-		t.Fatal("expected claude model to enable explicit cache by default", c, err)
+	if err != nil || !c.Routes["npc"].Capabilities.SupportsExplicitCache || !c.Routes["npc"].Capabilities.SupportsForcedToolChoice {
+		t.Fatal("expected claude model to enable explicit cache and forced tool choice by default", c, err)
 	}
 	t.Setenv("MODEL", "")
 	t.Setenv("NPC_CHAT_MODEL", "")
