@@ -36,6 +36,25 @@ python3 scripts/evaluate_agent.py --mode live --kind negotiation --split all --r
 Embedding 不在此 LLM 请求上限中：当前每个 memory 用例最多索引 7 条记录，再执行 1 次查询；没有循环重试索引。
 单场限时 5 分钟，聊天和协商使用主程序对应 token、回合和超时配置；保留服务自身的业务预算。
 
+## 方舟 Messages 维修协商缓存 A/B
+
+在已配置方舟 Messages 端点的终端运行。默认关闭会话亲和。开启后，同一次维修会面中的角色共享匿名会话标识，每个独立评测存档使用不同标识。转发代理须支持透传 Messages 的 `metadata.user_id`。
+
+```powershell
+$env:STRUCTURED_TOOL_CHOICE = 'false'
+$env:STRUCTURED_OUTPUT_SCHEMA = 'false'
+$env:PROMPT_CACHE_CONTROL = 'false'
+$env:MODEL_ATTEMPT_TIMEOUT = '14s'
+foreach ($affinity in 'false', 'true') {
+    $env:ARK_SESSION_AFFINITY = $affinity
+    ./scripts/Evaluate-Agent.ps1 -Mode live -Kind negotiation -Split all -Repeats 5 -MaxRequests 240
+}
+```
+
+每组使用同一模型、端点和用例，独立生成报告。优先比较确定性通过数（历史基线 30/30）、`cache_by_kind.negotiation.by_position.subsequent.hit`、`known_uncached_input_per_scenario` 和完成耗时 P95。核对两组的 `affinity_sent`、usage 缺失数和失败场数；P95 只涵盖完成场景。若两组差异较小，可反转顺序复测，观察时段或预热的影响。
+
+`first` 是每个存档首次模型调用，`subsequent` 包含下一次角色决策或工具结果续轮，`retry` 是同一事件和消息的重试或切模。1024 分组使用供应商上报的完整输入长度。旧记录缺少轮次标注时归入 `unrecorded`。逐次请求的 `prompt_sha256` 可对照工具、固定系统提示、角色资料和动态系统块（如有）的变化。
+
 ## 记忆检索
 
 ```powershell

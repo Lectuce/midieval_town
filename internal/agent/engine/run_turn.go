@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -45,6 +46,13 @@ func (e *Engine) RunTurn(ctx context.Context, req TurnRequest) (TurnResult, erro
 
 	round := 0
 	budget := &turnBudget{}
+	var metadata anthropic.MetadataParam
+	if e.config.ArkSessionAffinity && req.Scope.SessionID != "" {
+		// Share affinity across participants and retries within this meeting.
+		// The ordinary chat session already identifies the world, player and NPC.
+		key, _ := json.Marshal([]string{e.config.CacheSessionNamespace, req.Scope.WorldID, req.Scope.PlayerID, req.Scope.SessionID})
+		metadata.UserID = anthropic.String(fmt.Sprintf(`{"session_id":"%x"}`, sha256.Sum256(key)))
+	}
 
 	for {
 		round++
@@ -71,6 +79,7 @@ func (e *Engine) RunTurn(ctx context.Context, req TurnRequest) (TurnResult, erro
 			System:    systemBlocks,
 			Messages:  messages,
 			Tools:     tools,
+			Metadata:  metadata,
 		}
 
 		response, err := e.generate(runCtx, req, params, budget)

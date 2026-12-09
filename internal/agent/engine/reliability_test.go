@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -45,6 +46,67 @@ func policyRequest() TurnRequest {
 }
 func good(t *testing.T) *anthropic.Message {
 	return mustMessage(t, `{"type":"message","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"你好。"}]}`)
+}
+
+func TestArkAffinityOnlyChangesSessionMetadata(t *testing.T) {
+	var body map[string]json.RawMessage
+	m := &policyModel{fn: func(_ context.Context, p anthropic.MessageNewParams, _ func(string) error) (*anthropic.Message, error) {
+		raw, err := json.Marshal(p)
+		body = nil
+		if err != nil || json.Unmarshal(raw, &body) != nil {
+			t.Fatal("could not inspect serialized request")
+		}
+		return good(t), nil
+	}}
+	req := policyRequest()
+	req.Scope = Scope{WorldID: "town", PlayerID: "player", SessionID: "meeting", TurnID: "turn1"}
+	req.OnText = func(string) error { return nil }
+	send := func(enabled bool, namespace string) string {
+		t.Helper()
+		e := policyEngine(t, m, func(c *Config) { c.ArkSessionAffinity, c.CacheSessionNamespace = enabled, namespace })
+		if _, err := e.RunTurn(context.Background(), req); err != nil {
+			t.Fatal(err)
+		}
+		raw, ok := body["metadata"]
+		if !ok {
+			return ""
+		}
+		var metadata struct {
+			UserID string `json:"user_id"`
+		}
+		var routing struct {
+			Session string `json:"session_id"`
+		}
+		if json.Unmarshal(raw, &metadata) != nil || json.Unmarshal([]byte(metadata.UserID), &routing) != nil || len(routing.Session) != 64 {
+			t.Fatal("invalid routing metadata")
+		}
+		delete(body, "metadata")
+		return routing.Session
+	}
+	if send(false, "sample1") != "" {
+		t.Fatal("control sent metadata")
+	}
+	control := body
+	session := send(true, "sample1")
+	if session == "" || !reflect.DeepEqual(control, body) {
+		t.Fatal("experiment should change only metadata")
+	}
+	req.Scope.AgentID, req.Scope.TurnID, req.OnText = "another-npc", "turn2", nil
+	if send(true, "sample1") != session || send(true, "sample2") == session {
+		t.Fatal("meeting routing or independent fixture isolation failed")
+	}
+	req.Scope.PlayerID = "another-player"
+	if send(true, "sample1") == session {
+		t.Fatal("players shared routing metadata")
+	}
+	req.Scope.PlayerID, req.Scope.SessionID = "player", "another-meeting"
+	if send(true, "sample1") == session {
+		t.Fatal("independent meetings shared routing metadata")
+	}
+	req.Scope.SessionID = ""
+	if send(true, "sample1") != "" {
+		t.Fatal("empty session sent metadata")
+	}
 }
 
 func TestModelRetryFallbackAndTaskRoute(t *testing.T) {

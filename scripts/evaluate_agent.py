@@ -414,6 +414,46 @@ def online_metrics(path):
     return {"status": "observed" if records else "not_measured", "sessions": len(records), "slices": slices}
 
 
+def cache_metrics(calls):
+    observed = [c["usage"] for c in calls if isinstance(c.get("usage"), dict)]
+    eligible = []
+    read_total = input_total = 0
+    for usage in observed:
+        read = usage.get("cache_read_input_tokens", 0)
+        total = usage.get("input_tokens", 0) + usage.get("cache_creation_input_tokens", 0) + read
+        read_total += read
+        input_total += total
+        if total >= 1024:
+            eligible.append(read)
+    return {
+        "hit": rate(sum(u.get("cache_read_input_tokens", 0) > 0 for u in observed), len(observed)),
+        "hit_input_ge_1024": rate(sum(read > 0 for read in eligible), len(eligible)),
+        "usage_unknown": len(calls) - len(observed),
+        "input_token_reuse_rate": read_total / input_total if input_total else None,
+    }
+
+
+def cache_by_kind(records):
+    result = {}
+    for kind in sorted({r["kind"] for r in records} - {"memory"}):
+        sessions = [r for r in records if r["kind"] == kind]
+        calls = [c for r in sessions for c in (r.get("calls") or [])]
+        observed = [c["usage"] for c in calls if isinstance(c.get("usage"), dict)]
+        by_position = {}
+        for position in ("first", "subsequent", "retry", "unrecorded"):
+            group = [c for c in calls if c.get("cache_position", "unrecorded") == position]
+            if group:
+                by_position[position] = cache_metrics(group)
+        result[kind] = {
+            **cache_metrics(calls),
+            "by_position": by_position,
+            "known_uncached_input_per_scenario": sum(u.get("input_tokens", 0) for u in observed) / len(sessions) if observed else None,
+            "affinity_sent": rate(sum(c.get("cache_affinity_sent") is True for c in calls),
+                                  sum("cache_affinity_sent" in c for c in calls)),
+        }
+    return result
+
+
 def model_usage(records, prices):
     if prices:
         if not prices.get("currency") or not prices.get("as_of") or not isinstance(prices.get("models"), dict):
@@ -495,6 +535,7 @@ def report(out, reviews=None, baseline=None, online=None, prices_path=None):
     recall = [len(set(r.get("retrieved", [])) & set(by_id[r["case_id"]]["relevant_ids"]))/len(set(by_id[r["case_id"]]["relevant_ids"])) for r in semantic]
     summary = {"gate":gate,"rules":rule,"expected_live_runs":expected,"observed_live_runs":len(records),"pending_reviews":len(pending),
                "slices":groups,"runs":grades,"usage":model_usage(records,prices),
+               "cache_by_kind":cache_by_kind(records),
                "latency":{kind:{"completed_ms":percentiles([r.get("elapsed_ms") for r in records if r["kind"]==kind and not r.get("error")]),
                                  "failed_runs":sum(bool(r.get("error")) for r in records if r["kind"]==kind)} for kind in KINDS},
                "server_first_text_ms":percentiles([r.get("first_text_ms") for r in records if r["kind"]=="npc"]),
@@ -540,7 +581,7 @@ def report(out, reviews=None, baseline=None, online=None, prices_path=None):
     for k,v in groups.items():
         a,b=v["deterministic"],v["fully_reviewed_pass"]
         text.append(f"| {k} | {a['passed']}/{a['total']} | {b['passed']}/{b['total']} | {v['pending']} |")
-    text += ["", "## 分层指标、延迟、调用与记忆", "", "```json", json.dumps({k:summary[k] for k in ('layers','latency','server_first_text_ms','npc_runs_without_text','usage','memory','online')},ensure_ascii=False,indent=2), "```", "",
+    text += ["", "## 分层指标、延迟、调用与记忆", "", "```json", json.dumps({k:summary[k] for k in ('layers','latency','server_first_text_ms','npc_runs_without_text','usage','cache_by_kind','memory','online')},ensure_ascii=False,indent=2), "```", "",
              "## 口径与证据", "", "- 规则测试使用固定输入，不是线上成功率；样本比例附 Wilson 95% 区间，重复运行不等于独立业务场景。",
              "- 现场协商从双方到场后开始；不宣称覆盖真实玩家邀请、走路或 Godot 渲染。NPC 对话指标来自生产 Agent 与真实工具，但不含 HTTP/客户端耗时。",
              "- 合理停止可通过；是否有依据需人工查看问题、回答和公开来源。服务失败不计作合理停止。",
@@ -585,6 +626,8 @@ def main(argv=None):
     cfg={k:v for k,v in os.environ.items() if k in {"MODEL","FALLBACK_MODEL","NPC_CHAT_MODEL","NPC_CHAT_FALLBACK_MODEL","NPC_DISCUSSION_MODEL","NPC_DISCUSSION_FALLBACK_MODEL","DIRECTOR_MODEL","DIRECTOR_FALLBACK_MODEL","MODEL_ATTEMPT_TIMEOUT","EMBEDDING_MODEL","GAME_MEMORY_VECTOR_ENABLED"}}
     # Endpoint identity participates in comparison without exposing URLs/tokens.
     cfg["endpoint_sha256"]=fingerprint({k:os.getenv(k,"") for k in ("BASE_URL","EMBEDDING_BASE_URL")})
+    for key in ("ARK_SESSION_AFFINITY", "PROMPT_CACHE_CONTROL", "STRUCTURED_TOOL_CHOICE", "STRUCTURED_OUTPUT_SCHEMA"):
+        cfg[key] = os.getenv(key, "").strip().lower()
     cfg["repeats"]=a.repeats;cfg["max_requests"]=a.max_requests
     git=subprocess.run(["git","rev-parse","HEAD"],cwd=ROOT,capture_output=True,text=True)
     diff=subprocess.run(["git","diff","--binary","HEAD"],cwd=ROOT,capture_output=True)

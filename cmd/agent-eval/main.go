@@ -35,13 +35,16 @@ type Case struct {
 	Fixture string `json:"fixture"`
 }
 type Recorder struct {
-	Model         engine.Model
-	Calls         []map[string]any
-	Tools         []map[string]any
-	Remaining     *int
-	Stage         string
-	EventID       string
-	DecisionInput *neg.DiscussionInput
+	Model            engine.Model
+	Calls            []map[string]any
+	Tools            []map[string]any
+	Remaining        *int
+	Stage            string
+	EventID          string
+	DecisionInput    *neg.DiscussionInput
+	sessionNamespace string
+	lastEvent        string
+	lastMessagesHash string
 }
 
 func (r *Recorder) call(ctx context.Context, p anthropic.MessageNewParams, cb func(string) error) (*anthropic.Message, error) {
@@ -59,6 +62,7 @@ func (r *Recorder) call(ctx context.Context, p anthropic.MessageNewParams, cb fu
 	}
 	row := map[string]any{"model": p.Model, "stage": r.Stage, "elapsed_ms": float64(time.Since(start).Microseconds()) / 1000, "ok": err == nil, "usage": nil}
 	row["event_id"] = r.EventID
+	r.recordCacheRequest(row, p)
 	if r.DecisionInput != nil {
 		valid := false
 		if m != nil && err == nil {
@@ -122,6 +126,7 @@ func makeEngine(db *sql.DB, r *Recorder, task string) (*engine.Engine, error) {
 	if err != nil {
 		return nil, err
 	}
+	cfg.CacheSessionNamespace = r.sessionNamespace
 	defs := map[string][]anthropic.ToolUnionParam{task: {}}
 	handlers := map[string]map[string]engine.ToolHandler{task: {}}
 	if task == "npc" {
@@ -289,6 +294,7 @@ func snapshot(db *sql.DB) map[string]any {
 	return out
 }
 func run(ctx context.Context, c Case, r *Recorder, dir string) map[string]any {
+	r.sessionNamespace = dir
 	result := map[string]any{"case_id": c.ID, "kind": c.Kind, "error": nil, "first_text_ms": nil}
 	if c.Fixture == "coordination_flexible" || c.Fixture == "coordination_tight" {
 		result["fixture_setup"] = "scripted price dispute and NPC deadline question; live calls start with payer response; no director in repair dialogue"

@@ -44,6 +44,14 @@ func GameEngineConfig(tasks []string, maxTokens int64, maxRounds int, timeout ti
 		CircuitFailures: 3, CircuitCooldown: 30 * time.Second, DefaultCapabilities: capabilitiesForModel(model),
 		Routes: map[string]engine.ModelRoute{}}
 	c.EnablePromptCache = c.DefaultCapabilities.SupportsExplicitCache
+	// Opt-in for the configured Ark Messages endpoint (including forwarding proxies).
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("ARK_SESSION_AFFINITY"))) {
+	case "true", "1":
+		c.ArkSessionAffinity = true
+	case "", "false", "0":
+	default:
+		return c, fmt.Errorf("ARK_SESSION_AFFINITY must be true or false")
+	}
 	if raw := strings.TrimSpace(os.Getenv("MODEL_ATTEMPT_TIMEOUT")); raw != "" {
 		d, err := time.ParseDuration(raw)
 		if err != nil || d < time.Second || d > 20*time.Second {

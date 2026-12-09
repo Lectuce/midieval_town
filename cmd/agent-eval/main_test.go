@@ -58,6 +58,7 @@ func (s scripted) GenerateStream(ctx context.Context, p anthropic.MessageNewPara
 
 func TestRealQuoteToolChainAndSchemaTrace(t *testing.T) {
 	t.Setenv("MODEL", "test-model")
+	t.Setenv("ARK_SESSION_AFFINITY", "true")
 	budget := 10
 	r := &Recorder{Model: scripted{"quote"}, Remaining: &budget}
 	result := run(context.Background(), Case{ID: "quote", Kind: "npc", Fixture: "normal", Actor: "blacksmith", Input: "请报价"}, r, t.TempDir())
@@ -66,6 +67,16 @@ func TestRealQuoteToolChainAndSchemaTrace(t *testing.T) {
 	}
 	if len(r.Calls) != 3 || len(r.Tools) != 2 {
 		t.Fatalf("trace incomplete: %+v", result)
+	}
+	for i, call := range r.Calls {
+		hashes := call["prompt_sha256"].(map[string]string)
+		if call["cache_affinity_sent"] != true || len(hashes["role_context"]) != 64 ||
+			hashes["tools"] != r.Calls[0]["prompt_sha256"].(map[string]string)["tools"] {
+			t.Fatal("missing or inconsistent cache diagnostics")
+		}
+		if i == 0 && call["cache_position"] != "first" || i > 0 && call["cache_position"] != "subsequent" {
+			t.Fatalf("wrong cache position at call %d", i)
+		}
 	}
 	for _, tool := range r.Tools {
 		if tool["ok"] != true {

@@ -15,21 +15,24 @@ type ProviderCapabilities struct {
 }
 
 type Config struct {
-	Model               string
-	MaxTokens           int64
-	MaxRounds           int
-	MaxModelRetries     int
-	MaxContinuations    int
-	RetryBaseDelay      time.Duration
-	TurnTimeout         time.Duration
-	FallbackModel       string
-	Routes              map[string]ModelRoute
-	AttemptTimeout      time.Duration
-	MaxModelCalls       int
-	CircuitFailures     int
-	CircuitCooldown     time.Duration
-	EnablePromptCache   bool
-	DefaultCapabilities ProviderCapabilities
+	Model              string
+	MaxTokens          int64
+	MaxRounds          int
+	MaxModelRetries    int
+	MaxContinuations   int
+	RetryBaseDelay     time.Duration
+	TurnTimeout        time.Duration
+	FallbackModel      string
+	Routes             map[string]ModelRoute
+	AttemptTimeout     time.Duration
+	MaxModelCalls      int
+	CircuitFailures    int
+	CircuitCooldown    time.Duration
+	EnablePromptCache  bool
+	ArkSessionAffinity bool
+	// Isolate independent evaluation worlds that reuse the same fixture IDs.
+	CacheSessionNamespace string
+	DefaultCapabilities   ProviderCapabilities
 }
 
 type ModelRoute struct {

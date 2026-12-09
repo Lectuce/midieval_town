@@ -134,6 +134,22 @@ class EvaluationTests(unittest.TestCase):
         self.assertIsNone(got['complete_cost'])
         self.assertAlmostEqual(got['known_cost'],.00012)
 
+    def test_cache_report_counts_only_known_usage_and_keeps_retries_separate(self):
+        sessions = [{"kind": "negotiation", "calls": [
+            {"cache_position": "first", "cache_affinity_sent": True, "usage": {"input_tokens": 1024}},
+            {"cache_position": "subsequent", "cache_affinity_sent": True, "usage": None},
+            {"cache_position": "retry", "cache_affinity_sent": True,
+             "usage": {"input_tokens": 10, "cache_read_input_tokens": 1024}},
+        ]}, {"kind": "negotiation", "calls": [{"usage": {"input_tokens": 500}}]}]
+        result = ev.cache_by_kind(sessions)["negotiation"]
+        self.assertEqual(result["hit"]["total"], 3)
+        self.assertEqual(result["hit_input_ge_1024"]["rate"], 0.5)
+        self.assertEqual(result["known_uncached_input_per_scenario"], 767)
+        self.assertEqual(result["by_position"]["retry"]["hit"]["passed"], 1)
+        self.assertIsNone(result["by_position"]["subsequent"]["hit"]["rate"])
+        self.assertEqual(result["by_position"]["unrecorded"]["hit"]["total"], 1)
+        self.assertEqual(result["affinity_sent"]["total"], 3)
+
     def test_online_feedback_missing_not_rejected(self):
         with tempfile.TemporaryDirectory() as td:
             path=Path(td)/'online.jsonl'
