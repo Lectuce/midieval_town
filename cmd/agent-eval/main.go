@@ -35,6 +35,7 @@ type Case struct {
 	Fixture string `json:"fixture"`
 }
 type Recorder struct {
+	repairPrefix     *engine.ArkRepairPrefix
 	Model            engine.Model
 	Calls            []map[string]any
 	Tools            []map[string]any
@@ -48,22 +49,33 @@ type Recorder struct {
 }
 
 func (r *Recorder) call(ctx context.Context, p anthropic.MessageNewParams, cb func(string) error) (*anthropic.Message, error) {
+	return r.recordRequest("", p, func() (*anthropic.Message, error) {
+		if cb != nil {
+			return r.Model.(engine.StreamingModel).GenerateStream(ctx, p, cb)
+		}
+		return r.Model.Generate(ctx, p)
+	})
+}
+
+func (r *Recorder) recordRequest(operation string, p anthropic.MessageNewParams, send func() (*anthropic.Message, error)) (*anthropic.Message, error) {
 	if *r.Remaining <= 0 {
 		return nil, fmt.Errorf("evaluation request budget exhausted")
 	}
 	*r.Remaining--
 	start := time.Now()
-	var m *anthropic.Message
-	var err error
-	if cb == nil {
-		m, err = r.Model.Generate(ctx, p)
-	} else {
-		m, err = r.Model.(engine.StreamingModel).GenerateStream(ctx, p, cb)
-	}
+	m, err := send()
 	row := map[string]any{"model": p.Model, "stage": r.Stage, "elapsed_ms": float64(time.Since(start).Microseconds()) / 1000, "ok": err == nil, "usage": nil}
 	row["event_id"] = r.EventID
-	r.recordCacheRequest(row, p)
-	if r.DecisionInput != nil {
+	if operation != "" {
+		row["ark_prefix_operation"] = operation
+	}
+	if operation != "create" {
+		r.recordCacheRequest(row, p)
+		if operation == "reuse" {
+			row["cache_affinity_sent"] = false
+		}
+	}
+	if operation != "create" && r.DecisionInput != nil {
 		valid := false
 		if m != nil && err == nil {
 			text := ""
@@ -90,7 +102,12 @@ func (r *Recorder) call(ctx context.Context, p anthropic.MessageNewParams, cb fu
 		row["decision_valid"] = valid
 	}
 	if m != nil {
-		row["usage"] = m.Usage
+		if operation != "" {
+			row["response_model"] = m.Model
+		}
+		if operation == "" || m.Usage.JSON.InputTokens.Valid() {
+			row["usage"] = m.Usage
+		}
 		row["stop_reason"] = m.StopReason
 		// Only public text/tool requests: never persist thinking blocks or provider error bodies.
 		blocks := []map[string]any{}
@@ -138,6 +155,9 @@ func makeEngine(db *sql.DB, r *Recorder, task string) (*engine.Engine, error) {
 		return nil, err
 	}
 	cfg.CacheSessionNamespace = r.sessionNamespace
+	if task == "negotiation_discussion" {
+		cfg.RepairPrefix, cfg.ObserveRepairRequest = r.repairPrefix, r.recordRequest
+	}
 	defs := map[string][]anthropic.ToolUnionParam{task: {}}
 	handlers := map[string]map[string]engine.ToolHandler{task: {}}
 	if task == "npc" {
@@ -474,6 +494,10 @@ func main() {
 	if err = json.Unmarshal(raw, &list); err != nil {
 		panic(err)
 	}
+	prefix, err := config.RepairPrefixFromEnv()
+	if err != nil {
+		panic(err)
+	}
 	f, err := os.OpenFile(*output, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		panic(err)
@@ -493,7 +517,7 @@ func main() {
 				panic(err)
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
-			r := &Recorder{Model: &engine.LLM{Client: &config.Client}, Remaining: budget, Calls: []map[string]any{}, Tools: []map[string]any{}}
+			r := &Recorder{Model: &engine.LLM{Client: &config.Client}, repairPrefix: prefix, Remaining: budget, Calls: []map[string]any{}, Tools: []map[string]any{}}
 			result := run(ctx, c, r, dir)
 			cancel()
 			result["repeat"] = i + 1

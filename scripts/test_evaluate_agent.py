@@ -152,6 +152,21 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(result["by_position"]["unrecorded"]["hit"]["total"], 1)
         self.assertEqual(result["affinity_sent"]["total"], 3)
 
+    def test_ark_prefix_writes_are_separate_from_business_hits(self):
+        sessions = [{"kind": "negotiation", "calls": [
+            {"model": "m", "ark_prefix_operation": "create", "ok": True, "usage": {"input_tokens": 400}},
+            {"model": "m", "ark_prefix_operation": "reuse", "ok": True, "usage": {"input_tokens": 100, "cache_read_input_tokens": 400}},
+            {"model": "m", "ark_prefix_operation": "reuse", "ok": True, "usage": None},
+        ]}]
+        kind = ev.cache_by_kind(sessions)["negotiation"]
+        self.assertEqual(kind["hit"]["rate"], 1)
+        self.assertEqual(kind["ark_prefix"]["creation_input_tokens"], 400)
+        self.assertEqual(kind["ark_prefix"]["usage_unknown"], 1)
+        usage = ev.model_usage(sessions, {})
+        self.assertEqual(usage["requests"], 3)
+        self.assertEqual(usage["business_request_cache_hit"]["rate"], 1)
+        self.assertEqual(usage["provider_reported_cache_hit"]["rate"], 0.5)
+
     def test_online_feedback_missing_not_rejected(self):
         with tempfile.TemporaryDirectory() as td:
             path=Path(td)/'online.jsonl'

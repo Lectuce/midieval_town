@@ -369,6 +369,9 @@ func (invalidOutput) Error() string   { return "invalid or incomplete model outp
 func (e invalidOutput) Unwrap() error { return e.cause }
 
 func classify(err error) (code string, retry bool, switchModel bool) {
+	if errors.Is(err, errPrefixBudget) {
+		return "budget_exhausted", false, false
+	}
 	var invalid invalidOutput
 	if errors.As(err, &invalid) {
 		return "invalid_output", false, true
@@ -479,6 +482,9 @@ func (e *Engine) generate(ctx context.Context, req TurnRequest, baseParams anthr
 						return callbackErr
 					})
 				}
+			} else if req.CacheRepairRules && e.config.RepairPrefix != nil && name == route.Model &&
+				len(req.Messages) == 0 && req.Input != "" && len(p.Tools) == 0 && len(p.OutputConfig.Format.Schema) == 0 {
+				result, err = e.generateWithRepairPrefix(callCtx, req, p, b)
 			} else {
 				result, err = e.model.Generate(callCtx, p)
 			}

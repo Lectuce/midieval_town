@@ -437,8 +437,13 @@ def cache_by_kind(records):
     result = {}
     for kind in sorted({r["kind"] for r in records} - {"memory"}):
         sessions = [r for r in records if r["kind"] == kind]
-        calls = [c for r in sessions for c in (r.get("calls") or [])]
+        all_calls = [c for r in sessions for c in (r.get("calls") or [])]
+        creates = [c for c in all_calls if c.get("ark_prefix_operation") == "create"]
+        calls = [c for c in all_calls if c.get("ark_prefix_operation") != "create"]
         observed = [c["usage"] for c in calls if isinstance(c.get("usage"), dict)]
+        completed = [r for r in sessions if not r.get("error")]
+        completed_usage = [c["usage"] for r in completed for c in (r.get("calls") or [])
+                           if c.get("ark_prefix_operation") != "create" and isinstance(c.get("usage"), dict)]
         by_position = {}
         for position in ("first", "subsequent", "retry", "unrecorded"):
             group = [c for c in calls if c.get("cache_position", "unrecorded") == position]
@@ -448,9 +453,19 @@ def cache_by_kind(records):
             **cache_metrics(calls),
             "by_position": by_position,
             "known_uncached_input_per_scenario": sum(u.get("input_tokens", 0) for u in observed) / len(sessions) if observed else None,
+            "known_uncached_input_per_completed_scenario": sum(u.get("input_tokens", 0) for u in completed_usage) / len(completed) if completed_usage else None,
             "affinity_sent": rate(sum(c.get("cache_affinity_sent") is True for c in calls),
                                   sum("cache_affinity_sent" in c for c in calls)),
         }
+        reads = [c for c in calls if c.get("ark_prefix_operation") == "reuse"]
+        if creates or reads:
+            result[kind]["ark_prefix"] = {
+                "creation_requests": len(creates),
+                "successful_creations": sum(c.get("ok") is True for c in creates),
+                "creation_input_tokens": sum((c.get("usage") or {}).get("input_tokens", 0) for c in creates),
+                "reuse_requests": len(reads),
+                **cache_metrics(reads),
+            }
     return result
 
 
@@ -477,12 +492,14 @@ def model_usage(records, prices):
             cost += sum(u.get(k, 0)*price[k]/1_000_000 for k in totals)
             priced += 1
     return {"requests": len(calls), "usage_known": known, "usage_unknown": len(calls)-known, **totals,
+            "business_request_cache_hit":cache_metrics([c for c in calls if c.get("ark_prefix_operation") != "create"])["hit"],
+            "ark_prefix_creation_requests":sum(c.get("ark_prefix_operation") == "create" for c in calls),
             "requests_by_model": {name:sum(c["model"]==name for c in calls) for name in sorted({c["model"] for c in calls})},
             "provider_reported_cache_hit":rate(sum((c.get("usage") or {}).get("cache_read_input_tokens",0)>0 for c in calls),known),
             "priced_requests": priced, "known_cost": cost if priced else None,
-            "complete_cost": cost if calls and priced == len(calls) else None,
+            "complete_cost": cost if calls and priced == len(calls) and not any(c.get("ark_prefix_operation") for c in calls) else None,
             "currency": prices.get("currency"), "price_as_of": prices.get("as_of"),
-            "excludes": "embedding usage/cost and any unknown provider usage"}
+            "excludes": "embedding usage/cost, Ark cache storage and any unknown provider usage"}
 
 
 def report(out, reviews=None, baseline=None, online=None, prices_path=None):
@@ -647,6 +664,8 @@ def main(argv=None):
     cfg={k:v for k,v in os.environ.items() if k in {"MODEL","FALLBACK_MODEL","NPC_CHAT_MODEL","NPC_CHAT_FALLBACK_MODEL","NPC_DISCUSSION_MODEL","NPC_DISCUSSION_FALLBACK_MODEL","TRANSPORT_CARRIER_MODEL","DIRECTOR_MODEL","DIRECTOR_FALLBACK_MODEL","MODEL_ATTEMPT_TIMEOUT","EMBEDDING_MODEL","GAME_MEMORY_VECTOR_ENABLED"}}
     # Endpoint identity participates in comparison without exposing URLs/tokens.
     cfg["endpoint_sha256"]=fingerprint({k:os.getenv(k,"") for k in ("BASE_URL","EMBEDDING_BASE_URL")})
+    if os.getenv("ARK_REPAIR_RESPONSES_URL", "").strip():
+        cfg["ark_repair_responses_endpoint_sha256"] = fingerprint(os.environ["ARK_REPAIR_RESPONSES_URL"].strip())
     for key in ("ARK_SESSION_AFFINITY", "PROMPT_CACHE_CONTROL", "STRUCTURED_TOOL_CHOICE", "STRUCTURED_OUTPUT_SCHEMA", "DISABLE_THINKING", "NPC_CHAT_DISABLE_THINKING", "NPC_DISCUSSION_DISABLE_THINKING", "DIRECTOR_DISABLE_THINKING", "TRANSPORT_CARRIER_DISABLE_THINKING"):
         cfg[key] = os.getenv(key, "").strip().lower()
     cfg["director_max_tokens"] = director_max_tokens()

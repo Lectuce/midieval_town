@@ -10,6 +10,14 @@ import (
 	"cybertown/internal/agent/engine"
 )
 
+func RepairPrefixFromEnv() (*engine.ArkRepairPrefix, error) {
+	key := os.Getenv("ARK_RESPONSES_API_KEY")
+	if key == "" {
+		key = API_KEY
+	}
+	return engine.NewArkRepairPrefix(strings.TrimSpace(os.Getenv("ARK_REPAIR_RESPONSES_URL")), key)
+}
+
 // EnvMaxTokens reads a positive per-task output token cap from the environment.
 func EnvMaxTokens(key string, fallback int64) (int64, error) {
 	raw := strings.TrimSpace(os.Getenv(key))

@@ -34,6 +34,10 @@ type Config struct {
 	// Isolate independent evaluation worlds that reuse the same fixture IDs.
 	CacheSessionNamespace string
 	DefaultCapabilities   ProviderCapabilities
+
+	RepairPrefix *ArkRepairPrefix
+	// The evaluator meters each physical create/reuse separately within its global cap.
+	ObserveRepairRequest func(string, anthropic.MessageNewParams, func() (*anthropic.Message, error)) (*anthropic.Message, error)
 }
 
 type ModelRoute struct {

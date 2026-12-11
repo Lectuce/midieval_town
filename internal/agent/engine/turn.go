@@ -88,6 +88,8 @@ type TurnRequest struct {
 	OnText           func(string) error    `json:"-"`
 	// Pure validation only. Never execute tools or mutate game state here.
 	ValidateText func(string) error `json:"-"`
+	// CacheRepairRules opts the repair discussion into the configured native transport.
+	CacheRepairRules bool
 }
 
 // 这一轮agent执行完成后的返回的结果

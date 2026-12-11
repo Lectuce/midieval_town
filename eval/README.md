@@ -3,6 +3,20 @@
 从项目根目录执行。需要已有 Go 工具链、Python 3.10+；Python 仅用标准库。
 本工具不启动正式游戏、不打开 `data/game.db`、不改 NPC 决策规则。
 
+## 方舟维修协商固定前缀
+
+游戏服务和评测器通过 `ARK_REPAIR_RESPONSES_URL` 启用原生 Responses，仅用于维修 NPC 的纯 JSON 决策。沿用当前协商模型、思考配置与输出上限。请使用支持显式缓存的模型版本或接入点，确认已开通缓存定价。代理的模型别名需要在 Responses 端同样有效。认证默认使用 `API_KEY`，独立凭据可放在 `ARK_RESPONSES_API_KEY`。
+
+```bash
+# Ubuntu 项目根目录，沿用上轮的模型和思考环境。按实际接入点替换 URL。
+ARK_REPAIR_RESPONSES_URL=https://ark.cn-beijing.volces.com/api/v3/responses \
+  python3 scripts/evaluate_agent.py --mode live --kind negotiation --split all --repeats 5 --max-requests 240
+```
+
+首次用每个角色的固定规则创建前缀，检查服务端返回的 ID、至少 256 个输入 tokens 和零输出 tokens。后续只引用创建 ID，逐次发送当轮角色可见的记忆、报价及其他业务输入。创建和生成均使用方舟缓存服务的存储语义。ID 在进程内按角色、模型、规则、工具和思考配置隔离，固定前缀申请一小时有效期。服务重启、过期或服务端清除时需要重新创建。省略 URL 即沿用 Messages。强制工具或 JSON Schema 的请求也沿用原路径。
+
+核对 `summary.json` 中 `cache_by_kind.negotiation.ark_prefix` 的创建次数、创建输入量、复用请求数和 `hit`。只有服务端返回 `usage.input_tokens_details.cached_tokens > 0` 才算业务命中。缺失缓存用量单列 unknown。`usage.business_request_cache_hit` 排除创建请求，`usage.provider_reported_cache_hit` 包含创建请求；创建和复用请求都占用请求预算。总费用还需计入方舟缓存存储费。真实端点拒绝前缀时，以评测日志中的 HTTP 状态和写入结果定位，不应将该次运行计为已验证显式缓存。
+
 ## 一键运行
 
 ```powershell

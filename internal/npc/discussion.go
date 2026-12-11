@@ -297,6 +297,7 @@ func (a *Agent) RespondToDiscussion(
 			TurnID:    w.EventID,
 		},
 		StaticSystemPrompt: discussionStaticPrompt,
+		CacheRepairRules:   true,
 		SystemPrompt:       memories,
 		Input:              string(raw),
 		ToolSet:            "negotiation_discussion",
