@@ -80,6 +80,7 @@ func TestTimeoutAndEnvMaxTokensBounds(t *testing.T) {
 		}
 	}
 
+	t.Setenv("MODEL_ATTEMPT_TIMEOUT", "")
 	t.Setenv("DISABLE_THINKING", "true")
 	t.Setenv("NPC_CHAT_DISABLE_THINKING", "false")
 	c, err = GameEngineConfig([]string{"npc", "director"}, 1024, 1, 0)
