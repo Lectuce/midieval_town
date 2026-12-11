@@ -595,6 +595,19 @@ def report(out, reviews=None, baseline=None, online=None, prices_path=None):
     return summary
 
 
+def director_max_tokens():
+    raw = os.getenv("DIRECTOR_MAX_TOKENS", "").strip()
+    if not raw:
+        return 1024
+    try:
+        val = int(raw)
+    except ValueError as err:
+        raise ValueError("DIRECTOR_MAX_TOKENS must be an integer between 256 and 16384") from err
+    if val < 256 or val > 16384:
+        raise ValueError("DIRECTOR_MAX_TOKENS must be between 256 and 16384")
+    return val
+
+
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--mode",choices=["offline","live","report"],default="offline")
@@ -628,6 +641,7 @@ def main(argv=None):
     cfg["endpoint_sha256"]=fingerprint({k:os.getenv(k,"") for k in ("BASE_URL","EMBEDDING_BASE_URL")})
     for key in ("ARK_SESSION_AFFINITY", "PROMPT_CACHE_CONTROL", "STRUCTURED_TOOL_CHOICE", "STRUCTURED_OUTPUT_SCHEMA"):
         cfg[key] = os.getenv(key, "").strip().lower()
+    cfg["director_max_tokens"] = director_max_tokens()
     cfg["repeats"]=a.repeats;cfg["max_requests"]=a.max_requests
     git=subprocess.run(["git","rev-parse","HEAD"],cwd=ROOT,capture_output=True,text=True)
     diff=subprocess.run(["git","diff","--binary","HEAD"],cwd=ROOT,capture_output=True)

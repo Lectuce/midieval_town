@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -117,10 +118,28 @@ func (r *Recorder) GenerateStream(c context.Context, p anthropic.MessageNewParam
 	return r.call(c, p, f)
 }
 
+func directorMaxTokens() (int64, error) {
+	raw := strings.TrimSpace(os.Getenv("DIRECTOR_MAX_TOKENS"))
+	if raw == "" {
+		return 1024, nil
+	}
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || v < 256 || v > 16384 {
+		return 0, fmt.Errorf("DIRECTOR_MAX_TOKENS must be between 256 and 16384")
+	}
+	return v, nil
+}
+
 func makeEngine(db *sql.DB, r *Recorder, task string) (*engine.Engine, error) {
 	tokens, rounds, timeout := int64(1024), 1, 30*time.Second
-	if task == "npc" {
+	switch task {
+	case "npc":
 		tokens, rounds, timeout = 512, 3, 45*time.Second
+	case "director":
+		var err error
+		if tokens, err = directorMaxTokens(); err != nil {
+			return nil, err
+		}
 	}
 	cfg, err := config.GameEngineConfig([]string{task}, tokens, rounds, timeout)
 	if err != nil {

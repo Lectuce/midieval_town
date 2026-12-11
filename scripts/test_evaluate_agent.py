@@ -1,8 +1,10 @@
 import copy
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 import evaluate_agent as ev
 
@@ -184,6 +186,17 @@ class EvaluationTests(unittest.TestCase):
             record['text']='modified'
             (out/'live.jsonl').write_text(json.dumps(record)+'\n',encoding='utf-8')
             with self.assertRaises(ValueError):ev.report(out)
+
+    def test_director_max_tokens_defaults_and_validation(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop('DIRECTOR_MAX_TOKENS', None)
+            self.assertEqual(ev.director_max_tokens(), 1024)
+        with mock.patch.dict(os.environ, {'DIRECTOR_MAX_TOKENS': '2048'}):
+            self.assertEqual(ev.director_max_tokens(), 2048)
+        for bad in ('abc', '100', '99999'):
+            with mock.patch.dict(os.environ, {'DIRECTOR_MAX_TOKENS': bad}):
+                with self.assertRaises(ValueError):
+                    ev.director_max_tokens()
 
 
 if __name__=='__main__':unittest.main()

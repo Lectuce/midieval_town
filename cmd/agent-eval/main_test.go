@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"testing"
 
+	"cybertown/internal/agent/engine"
 	neg "cybertown/internal/game/negotiation"
+	"cybertown/internal/game/storage"
 	"github.com/anthropics/anthropic-sdk-go"
 )
 
@@ -266,5 +268,66 @@ func TestFollowupRunnerFixturesThroughRealServices(t *testing.T) {
 				t.Fatalf("unexpected followup view: %+v", view.Followup)
 			}
 		})
+	}
+}
+
+type captureParamsModel struct {
+	seen []anthropic.MessageNewParams
+}
+
+func (m *captureParamsModel) Generate(_ context.Context, p anthropic.MessageNewParams) (*anthropic.Message, error) {
+	m.seen = append(m.seen, p)
+	var out any = map[string]string{"action": "stop", "reason": "ok"}
+	text, _ := json.Marshal(out)
+	raw, _ := json.Marshal(map[string]any{"id": "test", "type": "message", "role": "assistant", "model": "test-model", "stop_reason": "end_turn", "content": []map[string]string{{"type": "text", "text": string(text)}}, "usage": map[string]int{"input_tokens": 10, "output_tokens": 5}})
+	var message anthropic.Message
+	err := json.Unmarshal(raw, &message)
+	return &message, err
+}
+
+func TestDirectorMaxTokensOverrideAppliesOnlyToDirector(t *testing.T) {
+	t.Setenv("MODEL", "test-model")
+	ctx := context.Background()
+	db, err := storage.OpenDatabase(ctx, filepath.Join(t.TempDir(), "game.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	runWithTask := func(task string) int64 {
+		budget := 2
+		cap := &captureParamsModel{}
+		r := &Recorder{Model: cap, Remaining: &budget}
+		eng, err := makeEngine(db, r, task)
+		if err != nil {
+			t.Fatalf("makeEngine(%s) error: %v", task, err)
+		}
+		_, err = eng.RunTurn(ctx, engine.TurnRequest{
+			StaticSystemPrompt: "RULES",
+			Input:              "{}",
+			ToolSet:            task,
+		})
+		if err != nil || len(cap.seen) != 1 {
+			t.Fatalf("RunTurn(%s) err=%v seen=%d", task, err, len(cap.seen))
+		}
+		return cap.seen[0].MaxTokens
+	}
+
+	t.Setenv("DIRECTOR_MAX_TOKENS", "")
+	if got := runWithTask("director"); got != 1024 {
+		t.Fatalf("expected default director max_tokens=1024, got %d", got)
+	}
+
+	t.Setenv("DIRECTOR_MAX_TOKENS", "2048")
+	if got := runWithTask("director"); got != 2048 {
+		t.Fatalf("expected overridden director max_tokens=2048, got %d", got)
+	}
+	if got := runWithTask("negotiation_discussion"); got != 1024 {
+		t.Fatalf("expected negotiation_discussion max_tokens to stay 1024, got %d", got)
+	}
+
+	t.Setenv("DIRECTOR_MAX_TOKENS", "bad")
+	if _, err := makeEngine(db, &Recorder{}, "director"); err == nil {
+		t.Fatal("expected invalid DIRECTOR_MAX_TOKENS to fail")
 	}
 }
