@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -118,26 +117,19 @@ func (r *Recorder) GenerateStream(c context.Context, p anthropic.MessageNewParam
 	return r.call(c, p, f)
 }
 
-func directorMaxTokens() (int64, error) {
-	raw := strings.TrimSpace(os.Getenv("DIRECTOR_MAX_TOKENS"))
-	if raw == "" {
-		return 1024, nil
-	}
-	v, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || v < 256 || v > 16384 {
-		return 0, fmt.Errorf("DIRECTOR_MAX_TOKENS must be between 256 and 16384")
-	}
-	return v, nil
-}
-
 func makeEngine(db *sql.DB, r *Recorder, task string) (*engine.Engine, error) {
-	tokens, rounds, timeout := int64(1024), 1, 30*time.Second
+	tokens, rounds, timeout := int64(1024), 1, 60*time.Second
 	switch task {
 	case "npc":
-		tokens, rounds, timeout = 512, 3, 45*time.Second
+		tokens, rounds, timeout = 512, 3, 60*time.Second
 	case "director":
 		var err error
-		if tokens, err = directorMaxTokens(); err != nil {
+		if tokens, err = config.EnvMaxTokens("DIRECTOR_MAX_TOKENS", 1024); err != nil {
+			return nil, err
+		}
+	case "negotiation_discussion":
+		var err error
+		if tokens, err = config.EnvMaxTokens("DISCUSSION_MAX_TOKENS", 1024); err != nil {
 			return nil, err
 		}
 	}
@@ -410,7 +402,7 @@ func run(ctx context.Context, c Case, r *Recorder, dir string) map[string]any {
 		r.DecisionInput = &w.Input
 		row := map[string]any{"event_id": w.EventID, "input": w.Input}
 		var dec neg.DiscussionDecision
-		callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		callCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 		if w.Input.Kind == neg.DiscussionDirector {
 			dec, x = d.PlanDiscussion(callCtx, w)
 		} else {
@@ -500,7 +492,7 @@ func main() {
 			if err != nil {
 				panic(err)
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 			r := &Recorder{Model: &engine.LLM{Client: &config.Client}, Remaining: budget, Calls: []map[string]any{}, Tools: []map[string]any{}}
 			result := run(ctx, c, r, dir)
 			cancel()

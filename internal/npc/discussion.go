@@ -49,6 +49,7 @@ func compactPersona(persona string) string {
 type discussionModelInput struct {
 	ActorID                string                                  `json:"actor_id"`
 	AvailableMethods       []repair.RepairMethod                   `json:"available_methods,omitempty"`
+	MethodDisclosures      []string                                `json:"allowed_method_disclosures,omitempty"`
 	Self                   *gamenegotiation.DiscussionSelf         `json:"self,omitempty"`
 	Autonomous             bool                                    `json:"autonomous"`
 	Kind                   string                                  `json:"kind"`
@@ -70,6 +71,12 @@ type discussionModelInput struct {
 }
 
 func compactDiscussionInput(in gamenegotiation.DiscussionInput) discussionModelInput {
+	var disclosures []string
+	if in.ActorID == "blacksmith" {
+		for _, method := range in.AvailableMethods {
+			disclosures = append(disclosures, "method:"+method.ID)
+		}
+	}
 	var selfCopy *gamenegotiation.DiscussionSelf
 	if in.Self != nil {
 		s := *in.Self
@@ -81,6 +88,7 @@ func compactDiscussionInput(in gamenegotiation.DiscussionInput) discussionModelI
 	return discussionModelInput{
 		ActorID:                in.ActorID,
 		AvailableMethods:       in.AvailableMethods,
+		MethodDisclosures:      disclosures,
 		Self:                   selfCopy,
 		Autonomous:             in.Autonomous,
 		Kind:                   in.Kind,
@@ -111,6 +119,7 @@ func discussionStagePrompt(in gamenegotiation.DiscussionInput) string {
 		b.WriteString("当前阶段 clarify（澄清回应）：针对 request.question 作答并把新公开字段写入 disclose；若不愿公开则选 decline_disclosure。")
 	case gamenegotiation.DiscussionCounter:
 		b.WriteString("当前阶段 counter（罗兰回应/重报价）：结合公开条件与 request.goal=direct_terms 决定出新报价 counteroffer、说明限制 clarify、追问或退出。")
+		b.WriteString(" price 是议题；决定公开修法时，从 allowed_method_disclosures 原样选取 disclose 的值。")
 	}
 	if in.Request != nil {
 		b.WriteString(" 本轮需回应对方请求，不要忽略其中的核心问题。")

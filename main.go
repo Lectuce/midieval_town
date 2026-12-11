@@ -194,11 +194,19 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	directorConfig, err := agentconfig.GameEngineConfig([]string{"director"}, 1024, 1, 30*time.Second)
+	directorTokens, err := agentconfig.EnvMaxTokens("DIRECTOR_MAX_TOKENS", 1024)
 	if err != nil {
 		log.Fatal(err)
 	}
-	meetingConfig, err := agentconfig.GameEngineConfig([]string{"negotiation_invitation", "negotiation_discussion"}, 1024, 1, 30*time.Second)
+	directorConfig, err := agentconfig.GameEngineConfig([]string{"director"}, directorTokens, 1, 60*time.Second)
+	if err != nil {
+		log.Fatal(err)
+	}
+	discussionTokens, err := agentconfig.EnvMaxTokens("DISCUSSION_MAX_TOKENS", 1024)
+	if err != nil {
+		log.Fatal(err)
+	}
+	meetingConfig, err := agentconfig.GameEngineConfig([]string{"negotiation_invitation", "negotiation_discussion"}, discussionTokens, 1, 60*time.Second)
 	if err != nil {
 		log.Fatal(err)
 	}

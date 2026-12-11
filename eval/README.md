@@ -187,6 +187,7 @@ latency_ms, input_tokens, output_tokens, cost, currency
 - `followup_changed`：运力提供者同意后运价变动，服务端撤销旧确认且不扣旧价，导演基于新条件重新安排或停止。
 
 承运人默认沿用 `NPC_DISCUSSION_MODEL` 的路由。可单独设置 `TRANSPORT_CARRIER_MODEL`，例如承运人用 `deepseek-v4-1-flash-261017`，付款人和维修协商用 `NPC_DISCUSSION_MODEL=doubao-seed-2.0-mini`。游戏服务与评测使用同一配置。
+承运人单独使用其他模型时，截断等可切换错误优先采用已配置的协商备用模型或全局备用模型。两者都未设置时，承运人回退到协商主模型并重新校验决定。备用调用计入本轮请求和耗时预算。
 
 ```bash
 MODEL_ATTEMPT_TIMEOUT=20s python3 scripts/evaluate_agent.py --mode live --case meeting_normal --repeats 3 --max-requests 60

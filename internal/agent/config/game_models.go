@@ -3,11 +3,25 @@ package config
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
 	"cybertown/internal/agent/engine"
 )
+
+// EnvMaxTokens reads a positive per-task output token cap from the environment.
+func EnvMaxTokens(key string, fallback int64) (int64, error) {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback, nil
+	}
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || v < 256 || v > 16384 {
+		return 0, fmt.Errorf("%s must be between 256 and 16384", key)
+	}
+	return v, nil
+}
 
 func capabilitiesForModel(model string) engine.ProviderCapabilities {
 	isClaude := strings.Contains(strings.ToLower(model), "claude")
@@ -54,10 +68,13 @@ func GameEngineConfig(tasks []string, maxTokens int64, maxRounds int, timeout ti
 	}
 	if raw := strings.TrimSpace(os.Getenv("MODEL_ATTEMPT_TIMEOUT")); raw != "" {
 		d, err := time.ParseDuration(raw)
-		if err != nil || d < time.Second || d > 20*time.Second {
-			return c, fmt.Errorf("MODEL_ATTEMPT_TIMEOUT must be between 1s and 20s")
+		if err != nil || d < time.Second || d > 60*time.Second {
+			return c, fmt.Errorf("MODEL_ATTEMPT_TIMEOUT must be between 1s and 60s")
 		}
 		c.AttemptTimeout = d
+		if c.TurnTimeout > 0 && c.AttemptTimeout > c.TurnTimeout {
+			c.TurnTimeout = c.AttemptTimeout
+		}
 	}
 	for _, task := range tasks {
 		prefix, ok := keys[task]
@@ -86,6 +103,11 @@ func GameEngineConfig(tasks []string, maxTokens int64, maxRounds int, timeout ti
 		if task == "negotiation_discussion" {
 			if carrier := strings.TrimSpace(os.Getenv("TRANSPORT_CARRIER_MODEL")); carrier != "" {
 				route := c.Routes[task]
+				// A separate carrier model can truncate before producing its decision.
+				// Prefer any configured fallback, otherwise retry on the discussion route.
+				if route.Fallback == "" && carrier != taskModel {
+					route.Fallback, route.FallbackCapabilities = taskModel, route.Capabilities
+				}
 				cap := capabilitiesForModel(carrier)
 				route.Model, route.Capabilities = carrier, &cap
 				c.Routes["transport_carrier"] = route

@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestGameModelTierDefaultsAndOverrides(t *testing.T) {
 	t.Setenv("PROMPT_CACHE_CONTROL", "")
@@ -45,5 +48,35 @@ func TestGameModelTierDefaultsAndOverrides(t *testing.T) {
 	t.Setenv("NPC_CHAT_MODEL", "")
 	if _, err := GameEngineConfig([]string{"npc"}, 100, 1, 0); err == nil {
 		t.Fatal("empty model configuration accepted")
+	}
+}
+
+func TestTimeoutAndEnvMaxTokensBounds(t *testing.T) {
+	t.Setenv("MODEL", "baseline")
+	t.Setenv("MODEL_ATTEMPT_TIMEOUT", "60s")
+	c, err := GameEngineConfig([]string{"director"}, 1024, 1, 30*time.Second)
+	if err != nil || c.AttemptTimeout != 60*time.Second || c.TurnTimeout != 60*time.Second {
+		t.Fatalf("expected 60s attempt and turn timeout, got attempt=%v turn=%v err=%v", c.AttemptTimeout, c.TurnTimeout, err)
+	}
+	t.Setenv("MODEL_ATTEMPT_TIMEOUT", "61s")
+	if _, err := GameEngineConfig([]string{"director"}, 1024, 1, 30*time.Second); err == nil {
+		t.Fatal("expected MODEL_ATTEMPT_TIMEOUT=61s to be rejected")
+	}
+
+	t.Setenv("DISCUSSION_MAX_TOKENS", "")
+	v, err := EnvMaxTokens("DISCUSSION_MAX_TOKENS", 1024)
+	if err != nil || v != 1024 {
+		t.Fatalf("expected default 1024, got %d err=%v", v, err)
+	}
+	t.Setenv("DISCUSSION_MAX_TOKENS", "2048")
+	v, err = EnvMaxTokens("DISCUSSION_MAX_TOKENS", 1024)
+	if err != nil || v != 2048 {
+		t.Fatalf("expected 2048, got %d err=%v", v, err)
+	}
+	for _, bad := range []string{"abc", "100", "99999"} {
+		t.Setenv("DISCUSSION_MAX_TOKENS", bad)
+		if _, err := EnvMaxTokens("DISCUSSION_MAX_TOKENS", 1024); err == nil {
+			t.Fatalf("expected invalid token cap %q to fail", bad)
+		}
 	}
 }

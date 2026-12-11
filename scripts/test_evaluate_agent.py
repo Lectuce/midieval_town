@@ -188,15 +188,16 @@ class EvaluationTests(unittest.TestCase):
             with self.assertRaises(ValueError):ev.report(out)
 
     def test_director_max_tokens_defaults_and_validation(self):
-        with mock.patch.dict(os.environ, {}, clear=False):
-            os.environ.pop('DIRECTOR_MAX_TOKENS', None)
-            self.assertEqual(ev.director_max_tokens(), 1024)
-        with mock.patch.dict(os.environ, {'DIRECTOR_MAX_TOKENS': '2048'}):
-            self.assertEqual(ev.director_max_tokens(), 2048)
-        for bad in ('abc', '100', '99999'):
-            with mock.patch.dict(os.environ, {'DIRECTOR_MAX_TOKENS': bad}):
-                with self.assertRaises(ValueError):
-                    ev.director_max_tokens()
+        for env_key, fn in (('DIRECTOR_MAX_TOKENS', ev.director_max_tokens), ('DISCUSSION_MAX_TOKENS', ev.discussion_max_tokens)):
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop(env_key, None)
+                self.assertEqual(fn(), 1024)
+            with mock.patch.dict(os.environ, {env_key: '2048'}):
+                self.assertEqual(fn(), 2048)
+            for bad in ('abc', '100', '99999'):
+                with mock.patch.dict(os.environ, {env_key: bad}):
+                    with self.assertRaises(ValueError):
+                        fn()
 
 
 if __name__=='__main__':unittest.main()

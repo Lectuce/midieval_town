@@ -595,17 +595,25 @@ def report(out, reviews=None, baseline=None, online=None, prices_path=None):
     return summary
 
 
-def director_max_tokens():
-    raw = os.getenv("DIRECTOR_MAX_TOKENS", "").strip()
+def max_tokens_env(name):
+    raw = os.getenv(name, "").strip()
     if not raw:
         return 1024
     try:
         val = int(raw)
     except ValueError as err:
-        raise ValueError("DIRECTOR_MAX_TOKENS must be an integer between 256 and 16384") from err
+        raise ValueError(f"{name} must be an integer between 256 and 16384") from err
     if val < 256 or val > 16384:
-        raise ValueError("DIRECTOR_MAX_TOKENS must be between 256 and 16384")
+        raise ValueError(f"{name} must be between 256 and 16384")
     return val
+
+
+def director_max_tokens():
+    return max_tokens_env("DIRECTOR_MAX_TOKENS")
+
+
+def discussion_max_tokens():
+    return max_tokens_env("DISCUSSION_MAX_TOKENS")
 
 
 def main(argv=None):
@@ -642,6 +650,7 @@ def main(argv=None):
     for key in ("ARK_SESSION_AFFINITY", "PROMPT_CACHE_CONTROL", "STRUCTURED_TOOL_CHOICE", "STRUCTURED_OUTPUT_SCHEMA"):
         cfg[key] = os.getenv(key, "").strip().lower()
     cfg["director_max_tokens"] = director_max_tokens()
+    cfg["discussion_max_tokens"] = discussion_max_tokens()
     cfg["repeats"]=a.repeats;cfg["max_requests"]=a.max_requests
     git=subprocess.run(["git","rev-parse","HEAD"],cwd=ROOT,capture_output=True,text=True)
     diff=subprocess.run(["git","diff","--binary","HEAD"],cwd=ROOT,capture_output=True)
@@ -656,7 +665,7 @@ def main(argv=None):
         executable=out/("agent-eval.exe" if os.name=="nt" else "agent-eval")
         code=invocation(["go","build","-o",str(executable),"./cmd/agent-eval"],out/"build.log")
         if code==0:
-            code=invocation([str(executable),"-cases",str(out/"cases.json"),"-output",str(out/"live.jsonl"),"-repeats",str(a.repeats),"-max-requests",str(a.max_requests)],out/"live.log",timeout=max(600,len(selected)*a.repeats*310))
+            code=invocation([str(executable),"-cases",str(out/"cases.json"),"-output",str(out/"live.jsonl"),"-repeats",str(a.repeats),"-max-requests",str(a.max_requests)],out/"live.log",timeout=max(600,len(selected)*a.repeats*490))
         manifest["live_exit_code"]=code;write_json(out/"manifest.json",manifest)
     result=report(out,a.reviews,a.baseline,a.online,a.prices)
     if rule["gate"]!="pass" or result["gate"]=="BLOCKED":return 1

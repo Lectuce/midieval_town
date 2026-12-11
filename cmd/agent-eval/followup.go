@@ -134,7 +134,7 @@ func runFollowup(ctx context.Context, db *sql.DB, c Case, r *Recorder, s *direct
 		r.Stage = "transport_" + w.State.Phase
 		r.EventID = fmt.Sprintf("followup-%s-%d", w.State.Meeting, w.State.Revision)
 		r.DecisionInput = nil
-		callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		callCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 		d, e := s.RespondToFollowup(callCtx, w)
 		cancel()
 		callErr := e

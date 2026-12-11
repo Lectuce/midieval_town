@@ -318,6 +318,7 @@ func TestDirectorMaxTokensOverrideAppliesOnlyToDirector(t *testing.T) {
 	}
 
 	t.Setenv("DIRECTOR_MAX_TOKENS", "2048")
+	t.Setenv("DISCUSSION_MAX_TOKENS", "")
 	if got := runWithTask("director"); got != 2048 {
 		t.Fatalf("expected overridden director max_tokens=2048, got %d", got)
 	}
@@ -325,8 +326,22 @@ func TestDirectorMaxTokensOverrideAppliesOnlyToDirector(t *testing.T) {
 		t.Fatalf("expected negotiation_discussion max_tokens to stay 1024, got %d", got)
 	}
 
+	t.Setenv("DIRECTOR_MAX_TOKENS", "")
+	t.Setenv("DISCUSSION_MAX_TOKENS", "2048")
+	if got := runWithTask("negotiation_discussion"); got != 2048 {
+		t.Fatalf("expected overridden negotiation_discussion max_tokens=2048, got %d", got)
+	}
+	if got := runWithTask("director"); got != 1024 {
+		t.Fatalf("expected director max_tokens to stay 1024, got %d", got)
+	}
+
 	t.Setenv("DIRECTOR_MAX_TOKENS", "bad")
 	if _, err := makeEngine(db, &Recorder{}, "director"); err == nil {
 		t.Fatal("expected invalid DIRECTOR_MAX_TOKENS to fail")
+	}
+	t.Setenv("DIRECTOR_MAX_TOKENS", "")
+	t.Setenv("DISCUSSION_MAX_TOKENS", "bad")
+	if _, err := makeEngine(db, &Recorder{}, "negotiation_discussion"); err == nil {
+		t.Fatal("expected invalid DISCUSSION_MAX_TOKENS to fail")
 	}
 }

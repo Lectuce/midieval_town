@@ -36,6 +36,11 @@ func TestDiscussionPromptReusesWorkerContextAcrossStages(t *testing.T) {
 	if !ok || !strings.Contains(prefix, `"available_methods":`) || !strings.Contains(prefix, `"self":`) || !strings.HasPrefix(string(counter), prefix+`,"autonomous":`) {
 		t.Fatal("worker context should precede the mode and stage")
 	}
+	for _, method := range in.AvailableMethods {
+		if !strings.Contains(prefix, `"method:`+method.ID+`"`) {
+			t.Fatalf("worker is missing disclosure key for method %q", method.ID)
+		}
+	}
 }
 
 func (m *discussionToolModel) Generate(_ context.Context, p anthropic.MessageNewParams) (*anthropic.Message, error) {

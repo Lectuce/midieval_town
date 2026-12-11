@@ -142,6 +142,47 @@ type capturedToolModel struct {
 	seen  []anthropic.MessageNewParams
 }
 
+type truncatedCarrierModel struct{ capturedToolModel }
+
+func (m *truncatedCarrierModel) Generate(ctx context.Context, p anthropic.MessageNewParams) (*anthropic.Message, error) {
+	if p.Model == "carrier-model" {
+		m.seen = append(m.seen, p)
+		return &anthropic.Message{StopReason: anthropic.StopReasonMaxTokens}, nil
+	}
+	return m.capturedToolModel.Generate(ctx, p)
+}
+
+func TestCarrierTruncationFallsBackWithSameOffer(t *testing.T) {
+	t.Setenv("MODEL", "discussion")
+	t.Setenv("NPC_DISCUSSION_MODEL", "discussion")
+	t.Setenv("NPC_DISCUSSION_FALLBACK_MODEL", "")
+	t.Setenv("FALLBACK_MODEL", "")
+	t.Setenv("TRANSPORT_CARRIER_MODEL", "carrier-model")
+	cfg, err := config.GameEngineConfig([]string{"negotiation_discussion"}, 1024, 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &truncatedCarrierModel{capturedToolModel{reply: map[string]any{
+		"type": "message", "role": "assistant", "stop_reason": "end_turn",
+		"content": []map[string]string{{"type": "text", "text": `{"action":"decline","speech":"我今天不接这单。"}`}},
+	}}}
+	e, err := engine.New(m, cfg, map[string][]anthropic.ToolUnionParam{"negotiation_discussion": {}},
+		map[string]map[string]engine.ToolHandler{"negotiation_discussion": {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := Service{NPCEngine: e}
+	work := transport.FollowupWork{Actor: "porter", State: transport.Followup{Phase: "carrier", Offer: transport.TransportOffer{Revision: 2, Fee: 3}}}
+	d, err := s.RespondToFollowup(context.Background(), work)
+	if err != nil || d.Action != "decline" || len(m.seen) != 2 {
+		t.Fatalf("decision=%+v calls=%d err=%v", d, len(m.seen), err)
+	}
+	first, second := m.seen[0], m.seen[1]
+	if first.Model != "carrier-model" || second.Model != "discussion" || !reflect.DeepEqual(first.Messages, second.Messages) {
+		t.Fatal("carrier fallback must receive the original offer on the discussion model")
+	}
+}
+
 func TestFollowupCarrierRouteLeavesPayerOnDiscussionModel(t *testing.T) {
 	t.Setenv("MODEL", "baseline")
 	t.Setenv("NPC_DISCUSSION_MODEL", "discussion")
