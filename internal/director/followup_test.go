@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"cybertown/internal/agent/config"
 	"cybertown/internal/agent/engine"
 	gamenegotiation "cybertown/internal/game/negotiation"
 	"cybertown/internal/game/repair"
@@ -22,7 +23,10 @@ func TestFollowupPromptPreservesWorkWithStablePrefix(t *testing.T) {
 	for _, phase := range []string{"payer", "carrier", "director"} {
 		work := transport.FollowupWork{
 			Options: []transport.TransportOffer{{NPC: "porter"}}, GameTime: "08:00",
-			State: transport.Followup{World: "w", Meeting: "m", Phase: phase, Revision: 1}, Snapshot: "private",
+			State: transport.Followup{World: "w", Meeting: "m", Phase: phase, Revision: 1,
+				Offer:    transport.TransportOffer{NPC: "porter", Fee: 3, Revision: 2},
+				Messages: []transport.FollowupMessage{{Actor: "merchant", Text: "费用改过了。"}},
+			}, Snapshot: "private",
 		}
 		switch phase {
 		case "payer":
@@ -38,6 +42,21 @@ func TestFollowupPromptPreservesWorkWithStablePrefix(t *testing.T) {
 		raw, err := marshalFollowupInput(work)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if phase != "director" {
+			var input transport.FollowupWork
+			if err := json.Unmarshal(raw, &input); err != nil {
+				t.Fatal(err)
+			}
+			if input.Actor != work.Actor || input.Persona != work.Persona || input.Coins != work.Coins ||
+				input.GameTime != work.GameTime || !reflect.DeepEqual(input.OwnRepairNeed, work.OwnRepairNeed) ||
+				input.State.Offer != work.State.Offer || input.State.Phase != phase || !reflect.DeepEqual(input.State.Messages, work.State.Messages) {
+				t.Fatalf("%s prompt lost decision context: %s", phase, raw)
+			}
+			if strings.Contains(string(raw), `"options":`) || strings.Contains(string(raw), `"director_calls":`) {
+				t.Fatalf("%s received director context: %s", phase, raw)
+			}
+			continue
 		}
 		original, err := json.Marshal(work)
 		if err != nil {
@@ -121,6 +140,35 @@ func TestRespondToFollowupRetriesInvalidCandidateInValidateText(t *testing.T) {
 type capturedToolModel struct {
 	reply map[string]any
 	seen  []anthropic.MessageNewParams
+}
+
+func TestFollowupCarrierRouteLeavesPayerOnDiscussionModel(t *testing.T) {
+	t.Setenv("MODEL", "baseline")
+	t.Setenv("NPC_DISCUSSION_MODEL", "discussion")
+	t.Setenv("TRANSPORT_CARRIER_MODEL", "carrier-model")
+	cfg, err := config.GameEngineConfig([]string{"negotiation_discussion"}, 256, 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &capturedToolModel{reply: map[string]any{
+		"id": "m", "type": "message", "role": "assistant", "stop_reason": "end_turn",
+		"content": []map[string]string{{"type": "text", "text": `{"action":"accept","speech":"我同意当前报价。"}`}},
+	}}
+	e, err := engine.New(m, cfg, map[string][]anthropic.ToolUnionParam{"negotiation_discussion": {}},
+		map[string]map[string]engine.ToolHandler{"negotiation_discussion": {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := Service{NPCEngine: e}
+	for _, step := range []struct{ phase, model string }{{"carrier", "carrier-model"}, {"payer", "discussion"}} {
+		_, err := s.RespondToFollowup(context.Background(), transport.FollowupWork{State: transport.Followup{Phase: step.phase}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p := m.seen[len(m.seen)-1]; string(p.Model) != step.model {
+			t.Fatalf("%s used %s, want %s", step.phase, p.Model, step.model)
+		}
+	}
 }
 
 func (m *capturedToolModel) Generate(_ context.Context, p anthropic.MessageNewParams) (*anthropic.Message, error) {

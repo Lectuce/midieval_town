@@ -406,7 +406,11 @@ func responseText(r *anthropic.Message) string {
 
 func (e *Engine) generate(ctx context.Context, req TurnRequest, baseParams anthropic.MessageNewParams, b *turnBudget) (*anthropic.Message, error) {
 	route := ModelRoute{Model: e.config.Model, Fallback: e.config.FallbackModel}
-	if r, ok := e.config.Routes[req.ToolSet]; ok {
+	task := req.ToolSet
+	if _, ok := e.config.Routes[req.ModelRoute]; req.ModelRoute != "" && ok {
+		task = req.ModelRoute
+	}
+	if r, ok := e.config.Routes[task]; ok {
 		route = r
 	}
 	names := []string{route.Model}
@@ -441,7 +445,7 @@ func (e *Engine) generate(ctx context.Context, req TurnRequest, baseParams anthr
 				cancel()
 				callCtx, cancel = context.WithTimeout(ctx, e.config.AttemptTimeout)
 			}
-			p := applyCapabilities(baseParams, req, e.capabilitiesForModel(req.ToolSet, name, index == 0))
+			p := applyCapabilities(baseParams, req, e.capabilitiesForModel(task, name, index == 0))
 			p.Model = name
 			started := time.Now()
 			var result *anthropic.Message
@@ -526,7 +530,7 @@ func (e *Engine) generate(ctx context.Context, req TurnRequest, baseParams anthr
 				if index > 0 {
 					b.fallback = true
 				}
-				log.Printf("model call task=%s turn=%s model=%s attempt=%d elapsed=%s outcome=ok", req.ToolSet, req.Scope.TurnID, name, b.calls, time.Since(started))
+				log.Printf("model call task=%s turn=%s model=%s attempt=%d elapsed=%s outcome=ok", task, req.Scope.TurnID, name, b.calls, time.Since(started))
 				return result, nil
 			}
 			last = err
@@ -548,10 +552,10 @@ func (e *Engine) generate(ctx context.Context, req TurnRequest, baseParams anthr
 			} else {
 				e.recordModel(name, retry || switchable)
 			}
-			log.Printf("model call task=%s turn=%s model=%s attempt=%d elapsed=%s outcome=%s partial=%t tools=%t", req.ToolSet, req.Scope.TurnID, name, b.calls, time.Since(started), code, b.exposed, b.tools)
+			log.Printf("model call task=%s turn=%s model=%s attempt=%d elapsed=%s outcome=%s partial=%t tools=%t", task, req.Scope.TurnID, name, b.calls, time.Since(started), code, b.exposed, b.tools)
 			var validation interface{ ValidationCode() string }
 			if errors.As(err, &validation) {
-				log.Printf("model validation task=%s turn=%s reason=%s", req.ToolSet, req.Scope.TurnID, validation.ValidationCode())
+				log.Printf("model validation task=%s turn=%s reason=%s", task, req.Scope.TurnID, validation.ValidationCode())
 			}
 			if b.exposed || !switchable {
 				return nil, fail()

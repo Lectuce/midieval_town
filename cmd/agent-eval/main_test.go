@@ -173,8 +173,10 @@ type followupScripted struct {
 func (f followupScripted) Generate(_ context.Context, p anthropic.MessageNewParams) (*anthropic.Message, error) {
 	var payload struct {
 		State struct {
-			Phase    string   `json:"phase"`
-			Rejected []string `json:"rejected"`
+			Phase string `json:"phase"`
+			Offer struct {
+				TotalFee int64 `json:"total_fee"`
+			} `json:"offer"`
 		} `json:"state"`
 		Actor             string   `json:"actor"`
 		AllowedCandidates []string `json:"allowed_candidates"`
@@ -218,11 +220,8 @@ func (f followupScripted) Generate(_ context.Context, p anthropic.MessageNewPara
 	} else if payload.State.Phase == "carrier" && f.fixture == "followup_reject" && payload.Actor == "porter" {
 		out = map[string]string{"action": "decline", "speech": "我今天不接铁矿搬运。"}
 	} else if payload.State.Phase == "payer" && f.fixture == "followup_payer_decline" && payload.Actor == "merchant" {
-		for _, o := range payload.Options {
-			if len(payload.State.Rejected) == 0 && o.NPC == "porter" {
-				out = map[string]string{"action": "decline", "speech": "6枚太贵了，超过我最多5枚的预算。"}
-				break
-			}
+		if payload.State.Offer.TotalFee > 5 {
+			out = map[string]string{"action": "decline", "speech": "6枚太贵了，超过我最多5枚的预算。"}
 		}
 	}
 	text, _ := json.Marshal(out)

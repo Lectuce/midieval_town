@@ -83,6 +83,14 @@ func GameEngineConfig(tasks []string, maxTokens int64, maxRounds int, timeout ti
 			Capabilities:         &primCap,
 			FallbackCapabilities: &fbCap,
 		}
+		if task == "negotiation_discussion" {
+			if carrier := strings.TrimSpace(os.Getenv("TRANSPORT_CARRIER_MODEL")); carrier != "" {
+				route := c.Routes[task]
+				cap := capabilitiesForModel(carrier)
+				route.Model, route.Capabilities = carrier, &cap
+				c.Routes["transport_carrier"] = route
+			}
+		}
 	}
 	if c.Model == "" && len(tasks) > 0 {
 		c.Model = c.Routes[tasks[0]].Model

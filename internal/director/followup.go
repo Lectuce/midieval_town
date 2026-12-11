@@ -182,9 +182,29 @@ func followupStructuredSpec(phase string) *engine.StructuredOutputSpec {
 	}
 }
 
-// Keep the model's reusable role context ahead of changing offers and counters.
-// FollowupWork itself keeps its encoding for the game's snapshot comparison.
+// Build the model's view separately from the work snapshot used for conflict checks.
 func marshalFollowupInput(w transport.FollowupWork) ([]byte, error) {
+	// Participants decide on the delivered offer. Only the director selects
+	// from the alternatives or tracks the remaining orchestration budget.
+	if w.State.Phase == "carrier" || w.State.Phase == "payer" {
+		type participantState struct {
+			Phase    string                      `json:"phase"`
+			Offer    transport.TransportOffer    `json:"offer"`
+			Messages []transport.FollowupMessage `json:"messages"`
+		}
+		return json.Marshal(struct {
+			Actor         string           `json:"actor"`
+			Persona       string           `json:"persona,omitempty"`
+			OwnRepairNeed json.RawMessage  `json:"own_repair_need,omitempty"`
+			Coins         int64            `json:"own_coins,omitempty"`
+			State         participantState `json:"state"`
+			GameTime      string           `json:"game_time"`
+		}{
+			Actor: w.Actor, Persona: w.Persona, OwnRepairNeed: w.OwnRepairNeed, Coins: w.Coins,
+			State:    participantState{Phase: w.State.Phase, Messages: w.State.Messages, Offer: w.State.Offer},
+			GameTime: w.GameTime,
+		})
+	}
 	return json.Marshal(struct {
 		Actor             string                     `json:"actor"`
 		Persona           string                     `json:"persona,omitempty"`
@@ -203,6 +223,10 @@ func marshalFollowupInput(w transport.FollowupWork) ([]byte, error) {
 
 func (s *Service) RespondToFollowup(ctx context.Context, w transport.FollowupWork) (transport.FollowupDecision, error) {
 	e, kind, toolset, prompt := s.NPCEngine, "npc", "negotiation_discussion", npcFollowupPrompt
+	var modelRoute string
+	if w.State.Phase == "carrier" {
+		modelRoute = "transport_carrier"
+	}
 	if w.State.Phase == "director" {
 		e, kind, toolset, prompt = s.Engine, "director", "director", directorFollowupPrompt
 	}
@@ -218,6 +242,7 @@ func (s *Service) RespondToFollowup(ctx context.Context, w transport.FollowupWor
 			StaticSystemPrompt: prompt,
 			Input:              string(raw),
 			ToolSet:            toolset,
+			ModelRoute:         modelRoute,
 			StructuredOutput:   followupStructuredSpec(w.State.Phase),
 			ValidateText:       func(text string) error { _, err := decodeFollowup(text, w.State.Phase, w.Options); return err },
 		})

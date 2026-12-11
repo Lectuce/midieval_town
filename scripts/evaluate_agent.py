@@ -636,7 +636,7 @@ def main(argv=None):
         p.error("live mode requires API_KEY in environment; never put it in dataset")
     out=(a.output or ROOT/"eval-results"/datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")).resolve()
     out.mkdir(parents=True,exist_ok=False)
-    cfg={k:v for k,v in os.environ.items() if k in {"MODEL","FALLBACK_MODEL","NPC_CHAT_MODEL","NPC_CHAT_FALLBACK_MODEL","NPC_DISCUSSION_MODEL","NPC_DISCUSSION_FALLBACK_MODEL","DIRECTOR_MODEL","DIRECTOR_FALLBACK_MODEL","MODEL_ATTEMPT_TIMEOUT","EMBEDDING_MODEL","GAME_MEMORY_VECTOR_ENABLED"}}
+    cfg={k:v for k,v in os.environ.items() if k in {"MODEL","FALLBACK_MODEL","NPC_CHAT_MODEL","NPC_CHAT_FALLBACK_MODEL","NPC_DISCUSSION_MODEL","NPC_DISCUSSION_FALLBACK_MODEL","TRANSPORT_CARRIER_MODEL","DIRECTOR_MODEL","DIRECTOR_FALLBACK_MODEL","MODEL_ATTEMPT_TIMEOUT","EMBEDDING_MODEL","GAME_MEMORY_VECTOR_ENABLED"}}
     # Endpoint identity participates in comparison without exposing URLs/tokens.
     cfg["endpoint_sha256"]=fingerprint({k:os.getenv(k,"") for k in ("BASE_URL","EMBEDDING_BASE_URL")})
     for key in ("ARK_SESSION_AFFINITY", "PROMPT_CACHE_CONTROL", "STRUCTURED_TOOL_CHOICE", "STRUCTURED_OUTPUT_SCHEMA"):

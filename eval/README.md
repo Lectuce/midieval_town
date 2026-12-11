@@ -186,6 +186,8 @@ latency_ms, input_tokens, output_tokens, cost, currency
 - `followup_reject`：搬运工奥托拒绝后，导演不得重复联系已拒绝角色，应改选其他候选或合理停止。
 - `followup_changed`：运力提供者同意后运价变动，服务端撤销旧确认且不扣旧价，导演基于新条件重新安排或停止。
 
+承运人默认沿用 `NPC_DISCUSSION_MODEL` 的路由。可单独设置 `TRANSPORT_CARRIER_MODEL`，例如承运人用 `deepseek-v4-1-flash-261017`，付款人和维修协商用 `NPC_DISCUSSION_MODEL=doubao-seed-2.0-mini`。游戏服务与评测使用同一配置。
+
 ```bash
 MODEL_ATTEMPT_TIMEOUT=20s python3 scripts/evaluate_agent.py --mode live --case meeting_normal --repeats 3 --max-requests 60
 MODEL_ATTEMPT_TIMEOUT=20s python3 scripts/evaluate_agent.py --mode live --case meeting_coordination_flexible --repeats 3 --max-requests 60

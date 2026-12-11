@@ -81,9 +81,11 @@ type TurnRequest struct {
 	Messages           []anthropic.MessageParam
 	Input              string
 	ToolSet            string
-	AllowedTools       []string
-	StructuredOutput   *StructuredOutputSpec `json:"-"`
-	OnText             func(string) error `json:"-"`
+	// ModelRoute optionally selects a configured model without changing tool permissions.
+	ModelRoute       string
+	AllowedTools     []string
+	StructuredOutput *StructuredOutputSpec `json:"-"`
+	OnText           func(string) error    `json:"-"`
 	// Pure validation only. Never execute tools or mutate game state here.
 	ValidateText func(string) error `json:"-"`
 }
