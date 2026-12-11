@@ -23,6 +23,15 @@ func EnvMaxTokens(key string, fallback int64) (int64, error) {
 	return v, nil
 }
 
+func applyBoolEnv(key string, dst *bool) {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if strings.EqualFold(raw, "true") || raw == "1" {
+		*dst = true
+	} else if strings.EqualFold(raw, "false") || raw == "0" {
+		*dst = false
+	}
+}
+
 func capabilitiesForModel(model string) engine.ProviderCapabilities {
 	isClaude := strings.Contains(strings.ToLower(model), "claude")
 	cap := engine.ProviderCapabilities{
@@ -30,21 +39,10 @@ func capabilitiesForModel(model string) engine.ProviderCapabilities {
 		SupportsForcedToolChoice: isClaude,
 		SupportsOutputSchema:     false,
 	}
-	switch raw := strings.TrimSpace(os.Getenv("PROMPT_CACHE_CONTROL")); {
-	case strings.EqualFold(raw, "true") || raw == "1":
-		cap.SupportsExplicitCache = true
-	case strings.EqualFold(raw, "false") || raw == "0":
-		cap.SupportsExplicitCache = false
-	}
-	switch raw := strings.TrimSpace(os.Getenv("STRUCTURED_TOOL_CHOICE")); {
-	case strings.EqualFold(raw, "true") || raw == "1":
-		cap.SupportsForcedToolChoice = true
-	case strings.EqualFold(raw, "false") || raw == "0":
-		cap.SupportsForcedToolChoice = false
-	}
-	if raw := strings.TrimSpace(os.Getenv("STRUCTURED_OUTPUT_SCHEMA")); strings.EqualFold(raw, "true") || raw == "1" {
-		cap.SupportsOutputSchema = true
-	}
+	applyBoolEnv("PROMPT_CACHE_CONTROL", &cap.SupportsExplicitCache)
+	applyBoolEnv("STRUCTURED_TOOL_CHOICE", &cap.SupportsForcedToolChoice)
+	applyBoolEnv("STRUCTURED_OUTPUT_SCHEMA", &cap.SupportsOutputSchema)
+	applyBoolEnv("DISABLE_THINKING", &cap.DisableThinking)
 	return cap
 }
 
@@ -93,7 +91,9 @@ func GameEngineConfig(tasks []string, maxTokens int64, maxRounds int, timeout ti
 			return c, fmt.Errorf("set %s_MODEL or MODEL", prefix)
 		}
 		primCap := capabilitiesForModel(taskModel)
+		applyBoolEnv(prefix+"_DISABLE_THINKING", &primCap.DisableThinking)
 		fbCap := capabilitiesForModel(fallback)
+		applyBoolEnv(prefix+"_DISABLE_THINKING", &fbCap.DisableThinking)
 		c.Routes[task] = engine.ModelRoute{
 			Model:                taskModel,
 			Fallback:             fallback,
@@ -109,6 +109,7 @@ func GameEngineConfig(tasks []string, maxTokens int64, maxRounds int, timeout ti
 					route.Fallback, route.FallbackCapabilities = taskModel, route.Capabilities
 				}
 				cap := capabilitiesForModel(carrier)
+				applyBoolEnv("TRANSPORT_CARRIER_DISABLE_THINKING", &cap.DisableThinking)
 				route.Model, route.Capabilities = carrier, &cap
 				c.Routes["transport_carrier"] = route
 			}

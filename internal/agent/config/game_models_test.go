@@ -79,4 +79,11 @@ func TestTimeoutAndEnvMaxTokensBounds(t *testing.T) {
 			t.Fatalf("expected invalid token cap %q to fail", bad)
 		}
 	}
+
+	t.Setenv("DISABLE_THINKING", "true")
+	t.Setenv("NPC_CHAT_DISABLE_THINKING", "false")
+	c, err = GameEngineConfig([]string{"npc", "director"}, 1024, 1, 0)
+	if err != nil || !c.Routes["director"].Capabilities.DisableThinking || c.Routes["npc"].Capabilities.DisableThinking {
+		t.Fatalf("unexpected DisableThinking overrides: %+v err=%v", c.Routes, err)
+	}
 }

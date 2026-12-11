@@ -12,6 +12,7 @@ type ProviderCapabilities struct {
 	SupportsExplicitCache    bool
 	SupportsForcedToolChoice bool
 	SupportsOutputSchema     bool
+	DisableThinking          bool
 }
 
 type Config struct {
@@ -46,6 +47,7 @@ type rejectedCapabilities struct {
 	explicitCache    bool
 	forcedToolChoice bool
 	outputSchema     bool
+	disableThinking  bool
 }
 
 type Engine struct {

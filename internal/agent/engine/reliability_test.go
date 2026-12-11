@@ -657,3 +657,63 @@ func TestStructuredOutputMultiToolOrderTransformAndFallback(t *testing.T) {
 		t.Fatalf("expected stripped OfAny retry on call 2, got %+v", seen[2])
 	}
 }
+
+func TestDisableThinkingAndUnsupportedFallback(t *testing.T) {
+	var seen []anthropic.MessageNewParams
+	rejectThinking := false
+	m := &policyModel{fn: func(_ context.Context, p anthropic.MessageNewParams, _ func(string) error) (*anthropic.Message, error) {
+		seen = append(seen, p)
+		if rejectThinking && p.Thinking.OfDisabled != nil {
+			var apiErr anthropic.Error
+			if err := json.Unmarshal([]byte(`{"type":"error","error":{"type":"invalid_request_error","message":"unsupported parameter: thinking"}}`), &apiErr); err != nil {
+				t.Fatal(err)
+			}
+			apiErr.StatusCode = 400
+			return nil, &apiErr
+		}
+		var msg anthropic.Message
+		if err := json.Unmarshal([]byte(`{"id":"m1","type":"message","role":"assistant","model":"small","stop_reason":"end_turn","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":1,"output_tokens":1}}`), &msg); err != nil {
+			t.Fatal(err)
+		}
+		return &msg, nil
+	}}
+
+	e, err := New(m, Config{
+		Model:               "small",
+		MaxTokens:           100,
+		MaxRounds:           1,
+		MaxModelRetries:     1,
+		MaxModelCalls:       5,
+		RetryBaseDelay:      time.Millisecond,
+		AttemptTimeout:      time.Second,
+		TurnTimeout:         time.Second,
+		DefaultCapabilities: ProviderCapabilities{DisableThinking: true},
+	},
+		map[string][]anthropic.ToolUnionParam{"director": {}},
+		map[string]map[string]ToolHandler{"director": {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := TurnRequest{StaticSystemPrompt: "RULES", Input: "{}", ToolSet: "director"}
+	res, err := e.RunTurn(context.Background(), req)
+	if err != nil || res.Text != "ok" || len(seen) != 1 {
+		t.Fatalf("expected thinking disabled turn to succeed, res=%+v seen=%d err=%v", res, len(seen), err)
+	}
+	rawParams, err := json.Marshal(seen[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(rawParams), `"thinking":{"type":"disabled"}`) {
+		t.Fatalf("expected serialized thinking disabled param, got %s", rawParams)
+	}
+
+	rejectThinking = true
+	res, err = e.RunTurn(context.Background(), req)
+	if err != nil || res.Text != "ok" {
+		t.Fatalf("expected 400 thinking fallback to succeed, res=%+v err=%v", res, err)
+	}
+	if len(seen) != 3 || seen[2].Thinking.OfDisabled != nil {
+		t.Fatalf("expected retry without thinking on call 3, got %+v", seen)
+	}
+}

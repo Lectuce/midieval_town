@@ -647,7 +647,7 @@ def main(argv=None):
     cfg={k:v for k,v in os.environ.items() if k in {"MODEL","FALLBACK_MODEL","NPC_CHAT_MODEL","NPC_CHAT_FALLBACK_MODEL","NPC_DISCUSSION_MODEL","NPC_DISCUSSION_FALLBACK_MODEL","TRANSPORT_CARRIER_MODEL","DIRECTOR_MODEL","DIRECTOR_FALLBACK_MODEL","MODEL_ATTEMPT_TIMEOUT","EMBEDDING_MODEL","GAME_MEMORY_VECTOR_ENABLED"}}
     # Endpoint identity participates in comparison without exposing URLs/tokens.
     cfg["endpoint_sha256"]=fingerprint({k:os.getenv(k,"") for k in ("BASE_URL","EMBEDDING_BASE_URL")})
-    for key in ("ARK_SESSION_AFFINITY", "PROMPT_CACHE_CONTROL", "STRUCTURED_TOOL_CHOICE", "STRUCTURED_OUTPUT_SCHEMA"):
+    for key in ("ARK_SESSION_AFFINITY", "PROMPT_CACHE_CONTROL", "STRUCTURED_TOOL_CHOICE", "STRUCTURED_OUTPUT_SCHEMA", "DISABLE_THINKING", "NPC_CHAT_DISABLE_THINKING", "NPC_DISCUSSION_DISABLE_THINKING", "DIRECTOR_DISABLE_THINKING", "TRANSPORT_CARRIER_DISABLE_THINKING"):
         cfg[key] = os.getenv(key, "").strip().lower()
     cfg["director_max_tokens"] = director_max_tokens()
     cfg["discussion_max_tokens"] = discussion_max_tokens()

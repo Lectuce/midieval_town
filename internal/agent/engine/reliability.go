@@ -72,6 +72,9 @@ func (e *Engine) capabilitiesForModel(task, modelName string, isPrimary bool) Pr
 	if rej.outputSchema {
 		cap.SupportsOutputSchema = false
 	}
+	if rej.disableThinking {
+		cap.DisableThinking = false
+	}
 	return cap
 }
 
@@ -94,6 +97,11 @@ func (e *Engine) rejectCapability(modelName, capName string) bool {
 	case "output_config":
 		if !rej.outputSchema {
 			rej.outputSchema = true
+			changed = true
+		}
+	case "thinking":
+		if !rej.disableThinking {
+			rej.disableThinking = true
 			changed = true
 		}
 	}
@@ -204,6 +212,10 @@ func applyCapabilities(base anthropic.MessageNewParams, req TurnRequest, cap Pro
 			}
 		}
 	}
+	if cap.DisableThinking {
+		disabled := anthropic.NewThinkingConfigDisabledParam()
+		p.Thinking = anthropic.ThinkingConfigParamUnion{OfDisabled: &disabled}
+	}
 	return p
 }
 
@@ -289,6 +301,9 @@ func classifyUnsupportedCapability(err error, p anthropic.MessageNewParams) stri
 	}
 	if len(p.OutputConfig.Format.Schema) > 0 && (strings.Contains(body, "output_config") || strings.Contains(body, "json_schema") || strings.Contains(body, "response_format")) {
 		return "output_config"
+	}
+	if p.Thinking.OfDisabled != nil && strings.Contains(body, "thinking") {
+		return "thinking"
 	}
 	return ""
 }

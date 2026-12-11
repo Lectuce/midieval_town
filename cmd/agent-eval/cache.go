@@ -30,6 +30,7 @@ func (r *Recorder) recordCacheRequest(row map[string]any, p anthropic.MessageNew
 	r.lastEvent, r.lastMessagesHash = r.EventID, messages
 	row["cache_position"] = position
 	row["cache_affinity_sent"] = p.Metadata.UserID.Valid()
+	row["thinking_disabled"] = p.Thinking.OfDisabled != nil
 	hashes := map[string]string{"tools": jsonHash(p.Tools), "messages": messages}
 	if len(p.System) > 0 {
 		hashes["static_system"] = jsonHash(p.System[0])
