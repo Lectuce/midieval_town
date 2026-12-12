@@ -214,7 +214,20 @@ func (c *ArkRepairPrefix) post(ctx context.Context, body arkRequest) (*anthropic
 			(strings.Contains(diagnostic, "previous_response") || strings.Contains(diagnostic, "response id") || strings.Contains(diagnostic, "responsenotfound") || strings.Contains(diagnostic, "response_not_found") || strings.Contains(diagnostic, "cache expired")))) {
 			return nil, errPrefixExpired
 		}
-		log.Printf("Ark repair prefix create=%t HTTP status=%d", body.Caching.Prefix, resp.StatusCode)
+		if body.Caching.Prefix {
+			// Creation carries only static rules. Keep the provider's diagnostic
+			// without writing the bearer token, prompt or raw response body.
+			detail := problem.Error.Code + " " + problem.Error.Param + " " + problem.Error.Message
+			detail = strings.ReplaceAll(detail, c.apiKey, "[redacted]")
+			for _, input := range body.Input {
+				if input.Content != "" {
+					detail = strings.ReplaceAll(detail, input.Content, "[prompt]")
+				}
+			}
+			log.Printf("Ark repair prefix create=true HTTP status=%d diagnostic=%.400q", resp.StatusCode, strings.TrimSpace(detail))
+		} else {
+			log.Printf("Ark repair prefix create=false HTTP status=%d", resp.StatusCode)
+		}
 		return nil, &anthropic.Error{StatusCode: resp.StatusCode, Request: req, Response: resp}
 	}
 	var out arkResponse

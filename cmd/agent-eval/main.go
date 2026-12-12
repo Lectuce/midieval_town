@@ -36,6 +36,7 @@ type Case struct {
 }
 type Recorder struct {
 	repairPrefix     *engine.ArkRepairPrefix
+	prefixRejected   int
 	Model            engine.Model
 	Calls            []map[string]any
 	Tools            []map[string]any
@@ -58,6 +59,9 @@ func (r *Recorder) call(ctx context.Context, p anthropic.MessageNewParams, cb fu
 }
 
 func (r *Recorder) recordRequest(operation string, p anthropic.MessageNewParams, send func() (*anthropic.Message, error)) (*anthropic.Message, error) {
+	if r.prefixRejected != 0 {
+		return nil, fmt.Errorf("evaluation stopped after Ark prefix creation returned HTTP %d", r.prefixRejected)
+	}
 	if *r.Remaining <= 0 {
 		return nil, fmt.Errorf("evaluation request budget exhausted")
 	}
@@ -123,6 +127,14 @@ func (r *Recorder) recordRequest(operation string, p anthropic.MessageNewParams,
 	}
 	if err != nil {
 		row["error_type"] = fmt.Sprintf("%T", err)
+		var api *anthropic.Error
+		if operation == "create" && errors.As(err, &api) {
+			row["http_status"] = api.StatusCode
+			switch api.StatusCode {
+			case 400, 401, 403, 404, 405, 422:
+				r.prefixRejected = api.StatusCode
+			}
+		}
 	}
 	r.Calls = append(r.Calls, row)
 	return m, err
@@ -504,6 +516,16 @@ func main() {
 	}
 	defer f.Close()
 	enc := json.NewEncoder(f)
+	// Exercise the experimental endpoint before spending the budget on unrelated cases.
+	if prefix != nil && *filter == "" {
+		for i, c := range list {
+			if c.Kind == "negotiation" {
+				copy(list[1:i+1], list[:i])
+				list[0] = c
+				break
+			}
+		}
+	}
 	matched := 0
 	for _, c := range list {
 		if *filter != "" && c.ID != *filter {
@@ -532,6 +554,10 @@ func main() {
 			// Only the directory returned by MkdirTemp is removed; never a supplied path.
 			if err = os.RemoveAll(dir); err != nil {
 				panic(err)
+			}
+			if r.prefixRejected != 0 {
+				fmt.Fprintf(os.Stderr, "evaluation stopped: Ark prefix creation returned HTTP %d; remaining cases skipped\n", r.prefixRejected)
+				os.Exit(1)
 			}
 		}
 	}
