@@ -19,6 +19,16 @@ ARK_REPAIR_RESPONSES_URL=https://ark.cn-beijing.volces.com/api/v3/responses \
 
 ## 一键运行
 
+在原 140 场 Agent Plan 评测脚本的模型配置后加入以下三行，可以单独评测 DeepSeek 无思考运输导演。维修反报价自动使用当前库存和已公开条件计算候选，继续使用原维修模型。
+
+```bash
+unset ARK_REPAIR_RESPONSES_URL
+export TRANSPORT_DIRECTOR_MODEL=deepseek-v4-1-flash-261017
+export TRANSPORT_DIRECTOR_DISABLE_THINKING=true
+```
+
+`summary.json` 中的 `cache_by_kind.followup.by_stage.transport_director` 记录运输导演的请求命中率和单次请求延迟。维修的 `cache_by_kind.negotiation.by_stage.counter` 另列反报价阶段的决策提交率和正式反报价提交率。前者覆盖包括澄清、退出在内的全部 counter 回合，后者仅统计已产出 counteroffer 的回合。与每场完成协商的已知未缓存输入量、场景通过数及全局业务请求命中率一起对照。
+
 ```powershell
 # 无 API 调用：既有规则回归 + 评测器自检 + 报告
 ./scripts/Evaluate-Agent.ps1

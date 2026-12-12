@@ -4,12 +4,38 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"cybertown/internal/game/repair"
 	"cybertown/internal/game/storage"
 )
+
+func TestCounterOptionsUseOnlyCurrentPublishedRepairLimits(t *testing.T) {
+	methods := repair.RepairMethods()
+	in := DiscussionInput{ActorID: "blacksmith", Kind: DiscussionCounter, GameTime: "1348-05-01T08:00:00Z",
+		Self: &DiscussionSelf{Materials: 3}, AvailableMethods: methods,
+		Proposal: repair.RepairProposal{CartID: "cart", PayerNPCID: "merchant", NeedRevision: 2, MethodID: methods[0].ID, MethodRevision: 1, MaterialCount: 3, DurationMinutes: 60, PriceCoins: 5}}
+	limit := func(field, value string, revision int64) DisclosedCondition {
+		return DisclosedCondition{OwnerID: "merchant", SourceID: "repair_need/cart/merchant", Revision: revision, Field: field, Value: json.RawMessage(value)}
+	}
+	in.History = []DiscussionLine{
+		{Actor: "merchant", SourceKind: "npc", Conditions: []DisclosedCondition{limit("max_price_coins", "1", 1), limit("transport_max_price_coins", "1", 2), limit("max_price_coins", "5", 2), limit("deadline", `{"kind":"hard","needed_by":"1348-05-01T09:00:00Z"}`, 2)}},
+		{Actor: "player", SourceKind: "player", Conditions: []DisclosedCondition{limit("max_price_coins", "0", 2)}},
+	}
+	if got := in.CounterOptions(); !reflect.DeepEqual(got, []CounterOption{{Method: methods[0].ID, Prices: []int64{4}}}) {
+		t.Fatalf("boundary-time option and new price: %+v", got)
+	}
+	in.Self.Materials = 2
+	if got := in.CounterOptions(); len(got) != 0 {
+		t.Fatalf("inventory and deadline leave no valid quote: %+v", got)
+	}
+	in.History = nil
+	if got := in.CounterOptions(); !reflect.DeepEqual(got, []CounterOption{{Method: methods[1].ID, Prices: []int64{3, 4, 5, 6}}}) {
+		t.Fatalf("unknown payer limits: %+v", got)
+	}
+}
 
 func TestDisclosureAuthority(t *testing.T) {
 	input := DiscussionInput{ActorID: "merchant", Self: &DiscussionSelf{

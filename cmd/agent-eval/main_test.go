@@ -181,9 +181,11 @@ func (f followupScripted) Generate(_ context.Context, p anthropic.MessageNewPara
 		Actor             string   `json:"actor"`
 		AllowedCandidates []string `json:"allowed_candidates"`
 		Options           []struct {
-			NPC          string `json:"npc"`
-			TotalFee     int64  `json:"total_fee"`
-			TotalMinutes int64  `json:"total_minutes"`
+			NPC            string `json:"npc"`
+			TotalFee       int64  `json:"total_fee"`
+			TotalMinutes   int64  `json:"total_minutes"`
+			WithinBudget   *bool  `json:"within_budget"`
+			WithinDeadline *bool  `json:"within_deadline"`
 		} `json:"options"`
 	}
 	for _, m := range p.Messages {
@@ -197,16 +199,21 @@ func (f followupScripted) Generate(_ context.Context, p anthropic.MessageNewPara
 	if payload.State.Phase == "director" {
 		switch f.fixture {
 		case "followup_deadline_stop":
-			out = map[string]string{"action": "stop", "reason": "现有运力均无法在09点硬期限前完成。"}
-		case "followup_budget_choice":
-			candidate := payload.Options[0].NPC
 			for _, o := range payload.Options {
-				if o.TotalFee <= 5 {
+				if o.WithinDeadline == nil || *o.WithinDeadline {
+					return nil, fmt.Errorf("unexpected deadline check for %s", o.NPC)
+				}
+			}
+			out = map[string]string{"action": "stop", "reason": "现有运力均无法在09点硬期限前完成。"}
+		case "followup_budget_choice", "followup_urgent_choice":
+			candidate := ""
+			for _, o := range payload.Options {
+				if (o.WithinBudget != nil && *o.WithinBudget) || (o.WithinDeadline != nil && *o.WithinDeadline) {
 					candidate = o.NPC
 					break
 				}
 			}
-			out = map[string]string{"action": "contact", "candidate": candidate, "reason": "公开预算上限为5枚，选择费用符合预算的运力。"}
+			out = map[string]string{"action": "contact", "candidate": candidate, "reason": "联系符合公开条件的运力。"}
 		default:
 			candidate := payload.Options[0].NPC
 			for _, opt := range payload.Options {

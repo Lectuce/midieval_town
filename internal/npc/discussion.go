@@ -22,6 +22,7 @@ const discussionStaticPrompt = `你扮演正在铁匠铺当面协商维修报价
 2. 依据本人性格、资源、报价和公开发言自主决定：可接受时直接同意，无合法方案时 withdraw；不故意抬价或重复已答问题。
 3. self.repair_need 是马丁真实需求；preferred 可商量，max_price_coins、self.coins 与 hard 期限绝不能越过。马丁选 accept_proposal 前必须逐一核对 price_coins <= max_price_coins、price_coins <= self.coins 且当前方案 duration_minutes 不超 hard 期限；任一超限绝不能 accept_proposal。
 4. 罗兰仅知道 available_methods 与自身库存，不知道对方底线；counteroffer 的 method_revision/material_count/duration_minutes 必须原样取自 available_methods，不得编造赊账、玩家出料、未公开期限或不存在的修法。
+马丁若明确愿意把同一预算上限或硬期限也用于运矿，可在 disclose 额外选择 transport_max_price_coins 或 transport_deadline，并在发言里说明。仅谈维修时不要选。
 5. source_kind=player 只是玩家说法；仅 history.conditions 中带来源与版本的值才是服务端核验后的公开条件。
 
 动作字段约束（纯 JSON 与工具通用）：
@@ -54,6 +55,7 @@ type discussionModelInput struct {
 	Autonomous             bool                                    `json:"autonomous"`
 	Kind                   string                                  `json:"kind"`
 	AllowedActions         []string                                `json:"allowed_actions"`
+	CounterOptions         *[]gamenegotiation.CounterOption        `json:"counter_options,omitempty"`
 	StageHint              string                                  `json:"stage_hint,omitempty"`
 	Topic                  string                                  `json:"topic"`
 	GameTime               string                                  `json:"game_time"`
@@ -85,7 +87,13 @@ func compactDiscussionInput(in gamenegotiation.DiscussionInput) discussionModelI
 		}
 		selfCopy = &s
 	}
+	var options *[]gamenegotiation.CounterOption
+	if in.ActorID == "blacksmith" && in.Kind == gamenegotiation.DiscussionCounter {
+		menu := in.CounterOptions()
+		options = &menu
+	}
 	return discussionModelInput{
+		CounterOptions:         options,
 		ActorID:                in.ActorID,
 		AvailableMethods:       in.AvailableMethods,
 		MethodDisclosures:      disclosures,
@@ -119,7 +127,7 @@ func discussionStagePrompt(in gamenegotiation.DiscussionInput) string {
 		b.WriteString("当前阶段 clarify（澄清回应）：针对 request.question 作答并把新公开字段写入 disclose；若不愿公开则选 decline_disclosure。")
 	case gamenegotiation.DiscussionCounter:
 		b.WriteString("当前阶段 counter（罗兰回应/重报价）：结合公开条件与 request.goal=direct_terms 决定出新报价 counteroffer、说明限制 clarify、追问或退出。")
-		b.WriteString(" price 是议题；决定公开修法时，从 allowed_method_disclosures 原样选取 disclose 的值。")
+		b.WriteString(" counter_options 已按库存、公开硬约束和当前报价核算。反报价从中选 method_id 和 prices 中的价格，空列表时选其他合法动作。公开修法从 allowed_method_disclosures 选择。")
 	}
 	if in.Request != nil {
 		b.WriteString(" 本轮需回应对方请求，不要忽略其中的核心问题。")

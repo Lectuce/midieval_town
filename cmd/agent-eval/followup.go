@@ -57,7 +57,7 @@ func seedFollowupFixture(ctx context.Context, db *sql.DB, town world.TownConfig,
 	}
 	switch c.Fixture {
 	case "followup_budget_choice":
-		if err = neg.FinishDiscussion(ctx, db, w, neg.DiscussionDecision{Action: "request_change", Speech: "我这次预算上限只有5枚钱币，修不好就先想法把铁矿运回仓库。", Topic: "price", Reason: "公开预算上限为5枚", Disclose: []string{"preferred_price_coins", "max_price_coins"}}); err != nil {
+		if err = neg.FinishDiscussion(ctx, db, w, neg.DiscussionDecision{Action: "request_change", Speech: "我这次预算上限只有5枚钱币，修不好就先想法把铁矿运回仓库。", Topic: "price", Reason: "公开预算上限为5枚", Disclose: []string{"preferred_price_coins", "max_price_coins", "transport_max_price_coins"}}); err != nil {
 			return err
 		}
 		if w, err = neg.ClaimDiscussion(ctx, db); err != nil {
@@ -65,7 +65,7 @@ func seedFollowupFixture(ctx context.Context, db *sql.DB, town world.TownConfig,
 		}
 		return neg.FinishDiscussion(ctx, db, w, neg.DiscussionDecision{Action: "withdraw", Speech: "5枚预算没法修这辆车，这次修不了。", ReplyToEventID: w.Input.Request.EventID})
 	case "followup_urgent_choice":
-		if err = neg.FinishDiscussion(ctx, db, w, neg.DiscussionDecision{Action: "request_change", Speech: "最晚10点前必须运到仓库，赶不上车就得另想办法运矿。", Topic: "duration", Reason: "公开10点硬期限", Disclose: []string{"deadline"}}); err != nil {
+		if err = neg.FinishDiscussion(ctx, db, w, neg.DiscussionDecision{Action: "request_change", Speech: "最晚10点前必须运到仓库，赶不上车就得另想办法运矿。", Topic: "duration", Reason: "公开10点硬期限", Disclose: []string{"deadline", "transport_deadline"}}); err != nil {
 			return err
 		}
 		if w, err = neg.ClaimDiscussion(ctx, db); err != nil {
@@ -73,7 +73,7 @@ func seedFollowupFixture(ctx context.Context, db *sql.DB, town world.TownConfig,
 		}
 		return neg.FinishDiscussion(ctx, db, w, neg.DiscussionDecision{Action: "withdraw", Speech: "10点前修不完也运不到，这次修不了。", ReplyToEventID: w.Input.Request.EventID})
 	case "followup_deadline_stop":
-		if err = neg.FinishDiscussion(ctx, db, w, neg.DiscussionDecision{Action: "request_change", Speech: "09点前就必须把矿运回仓库，没有更多时间了。", Topic: "duration", Reason: "公开09点硬期限", Disclose: []string{"deadline"}}); err != nil {
+		if err = neg.FinishDiscussion(ctx, db, w, neg.DiscussionDecision{Action: "request_change", Speech: "09点前就必须把矿运回仓库，没有更多时间了。", Topic: "duration", Reason: "公开09点硬期限", Disclose: []string{"deadline", "transport_deadline"}}); err != nil {
 			return err
 		}
 		if w, err = neg.ClaimDiscussion(ctx, db); err != nil {

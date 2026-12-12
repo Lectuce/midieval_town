@@ -457,6 +457,21 @@ def cache_by_kind(records):
             "affinity_sent": rate(sum(c.get("cache_affinity_sent") is True for c in calls),
                                   sum("cache_affinity_sent" in c for c in calls)),
         }
+        if kind in {"negotiation", "followup"}:
+            stages = {}
+            for stage in sorted({c["stage"] for c in calls if c.get("stage")}):
+                group = [c for c in calls if c.get("stage") == stage]
+                stages[stage] = {
+                    **cache_metrics(group),
+                    "request_ms": percentiles([c.get("elapsed_ms") for c in group]),
+                }
+            if "counter" in stages:
+                counters = [step for r in sessions for step in (r.get("trace") or [])
+                            if (step.get("input") or {}).get("kind") == "counter"]
+                stages["counter"]["committed_turns"] = rate(sum(bool(s.get("committed")) for s in counters), len(counters))
+                quotes = [s for s in counters if (s.get("decision") or {}).get("action") == "counteroffer"]
+                stages["counter"]["committed_counteroffers"] = rate(sum(bool(s.get("committed")) for s in quotes), len(quotes))
+            result[kind]["by_stage"] = stages
         reads = [c for c in calls if c.get("ark_prefix_operation") == "reuse"]
         if creates or reads:
             result[kind]["ark_prefix"] = {
@@ -661,12 +676,12 @@ def main(argv=None):
         p.error("live mode requires API_KEY in environment; never put it in dataset")
     out=(a.output or ROOT/"eval-results"/datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")).resolve()
     out.mkdir(parents=True,exist_ok=False)
-    cfg={k:v for k,v in os.environ.items() if k in {"MODEL","FALLBACK_MODEL","NPC_CHAT_MODEL","NPC_CHAT_FALLBACK_MODEL","NPC_DISCUSSION_MODEL","NPC_DISCUSSION_FALLBACK_MODEL","TRANSPORT_CARRIER_MODEL","DIRECTOR_MODEL","DIRECTOR_FALLBACK_MODEL","MODEL_ATTEMPT_TIMEOUT","EMBEDDING_MODEL","GAME_MEMORY_VECTOR_ENABLED"}}
+    cfg={k:v for k,v in os.environ.items() if k in {"MODEL","FALLBACK_MODEL","NPC_CHAT_MODEL","NPC_CHAT_FALLBACK_MODEL","NPC_DISCUSSION_MODEL","NPC_DISCUSSION_FALLBACK_MODEL","TRANSPORT_CARRIER_MODEL","TRANSPORT_DIRECTOR_MODEL","DIRECTOR_MODEL","DIRECTOR_FALLBACK_MODEL","MODEL_ATTEMPT_TIMEOUT","EMBEDDING_MODEL","GAME_MEMORY_VECTOR_ENABLED"}}
     # Endpoint identity participates in comparison without exposing URLs/tokens.
     cfg["endpoint_sha256"]=fingerprint({k:os.getenv(k,"") for k in ("BASE_URL","EMBEDDING_BASE_URL")})
     if os.getenv("ARK_REPAIR_RESPONSES_URL", "").strip():
         cfg["ark_repair_responses_endpoint_sha256"] = fingerprint(os.environ["ARK_REPAIR_RESPONSES_URL"].strip())
-    for key in ("ARK_SESSION_AFFINITY", "PROMPT_CACHE_CONTROL", "STRUCTURED_TOOL_CHOICE", "STRUCTURED_OUTPUT_SCHEMA", "DISABLE_THINKING", "NPC_CHAT_DISABLE_THINKING", "NPC_DISCUSSION_DISABLE_THINKING", "DIRECTOR_DISABLE_THINKING", "TRANSPORT_CARRIER_DISABLE_THINKING"):
+    for key in ("ARK_SESSION_AFFINITY", "PROMPT_CACHE_CONTROL", "STRUCTURED_TOOL_CHOICE", "STRUCTURED_OUTPUT_SCHEMA", "DISABLE_THINKING", "NPC_CHAT_DISABLE_THINKING", "NPC_DISCUSSION_DISABLE_THINKING", "DIRECTOR_DISABLE_THINKING", "TRANSPORT_CARRIER_DISABLE_THINKING", "TRANSPORT_DIRECTOR_DISABLE_THINKING"):
         cfg[key] = os.getenv(key, "").strip().lower()
     cfg["director_max_tokens"] = director_max_tokens()
     cfg["discussion_max_tokens"] = discussion_max_tokens()

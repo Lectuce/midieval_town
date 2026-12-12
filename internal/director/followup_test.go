@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"cybertown/internal/agent/config"
 	"cybertown/internal/agent/engine"
@@ -16,7 +17,42 @@ import (
 )
 
 type followupRetryModel struct {
-	calls int
+	calls  int
+	models []string
+}
+
+func TestTransportChecksUseCurrentOfferAndTime(t *testing.T) {
+	deadline, err := time.Parse(time.RFC3339, "1348-05-01T10:00:00Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fee := int64(5)
+	work := transport.FollowupWork{State: transport.Followup{Phase: "director", Messages: []transport.FollowupMessage{
+		{Actor: "merchant", TransportLimits: &transport.PublicLimits{MaxPrice: &fee}},
+		{Actor: "merchant", TransportLimits: &transport.PublicLimits{Deadline: &deadline}},
+	}}, GameTime: "1348-05-01T08:00:00Z", Options: []transport.TransportOffer{{NPC: "porter", TotalFee: 5, TotalMinutes: 120}}}
+	check := func(budget, onTime bool) {
+		t.Helper()
+		raw, err := marshalFollowupInput(work)
+		var input struct {
+			Options []struct {
+				Budget *bool `json:"within_budget"`
+				OnTime *bool `json:"within_deadline"`
+			}
+		}
+		if err != nil || json.Unmarshal(raw, &input) != nil || len(input.Options) != 1 {
+			t.Fatalf("invalid input: %s (%v)", raw, err)
+		}
+		opt := input.Options[0]
+		if opt.Budget == nil || *opt.Budget != budget || opt.OnTime == nil || *opt.OnTime != onTime {
+			t.Fatalf("wrong checks: %s", raw)
+		}
+	}
+	check(true, true)
+	work.Options[0].TotalFee++
+	check(false, true)
+	work.GameTime = "1348-05-01T08:01:00Z"
+	check(false, false)
 }
 
 func TestFollowupPromptPreservesWorkWithStablePrefix(t *testing.T) {
@@ -58,13 +94,14 @@ func TestFollowupPromptPreservesWorkWithStablePrefix(t *testing.T) {
 			}
 			continue
 		}
-		original, err := json.Marshal(work)
-		if err != nil {
+		var decoded transport.FollowupWork
+		if err := json.Unmarshal(raw, &decoded); err != nil {
 			t.Fatal(err)
 		}
-		var got, want map[string]json.RawMessage
-		if json.Unmarshal(raw, &got) != nil || json.Unmarshal(original, &want) != nil || !reflect.DeepEqual(got, want) {
-			t.Fatalf("%s prompt changed work fields: %s", phase, raw)
+		work.Snapshot = ""
+		work.State.World, work.State.Meeting = "", ""
+		if !reflect.DeepEqual(decoded, work) || !strings.Contains(string(raw), `"within_budget":null`) || !strings.Contains(string(raw), `"within_deadline":null`) {
+			t.Fatalf("director prompt must preserve options and distinguish unknown limits: %s", raw)
 		}
 		next := work
 		next.State.Revision++
@@ -80,8 +117,9 @@ func TestFollowupPromptPreservesWorkWithStablePrefix(t *testing.T) {
 	}
 }
 
-func (m *followupRetryModel) Generate(_ context.Context, _ anthropic.MessageNewParams) (*anthropic.Message, error) {
+func (m *followupRetryModel) Generate(_ context.Context, p anthropic.MessageNewParams) (*anthropic.Message, error) {
 	m.calls++
+	m.models = append(m.models, string(p.Model))
 	text := `{"action":"contact","candidate":"奥托","reason":"首次误填中文名"}`
 	if m.calls > 1 {
 		text = `{"action":"contact","candidate":"porter","reason":"使用允许的英文候选ID"}`
@@ -115,8 +153,21 @@ func TestDecodeFollowupRejectsDisplayNamesAndRelaySpeech(t *testing.T) {
 
 func TestRespondToFollowupRetriesInvalidCandidateInValidateText(t *testing.T) {
 	t.Setenv("MODEL", "test-model")
+	t.Setenv("DIRECTOR_MODEL", "repair-director")
+	t.Setenv("TRANSPORT_DIRECTOR_MODEL", "transport-fast")
+	t.Setenv("TRANSPORT_DIRECTOR_DISABLE_THINKING", "true")
+	t.Setenv("DIRECTOR_DISABLE_THINKING", "false")
+	t.Setenv("DIRECTOR_FALLBACK_MODEL", "")
+	t.Setenv("FALLBACK_MODEL", "")
 	m := &followupRetryModel{}
-	e, err := engine.New(m, engine.Config{Model: "test-model", FallbackModel: "backup-model", MaxTokens: 256, MaxRounds: 1, MaxModelRetries: 1},
+	cfg, err := config.GameEngineConfig([]string{"director"}, 256, 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Routes["transport_director"].Capabilities.DisableThinking || cfg.Routes["director"].Capabilities.DisableThinking {
+		t.Fatal("director thinking settings leaked across routes")
+	}
+	e, err := engine.New(m, cfg,
 		map[string][]anthropic.ToolUnionParam{"director": {}},
 		map[string]map[string]engine.ToolHandler{"director": {}})
 	if err != nil {
@@ -134,6 +185,9 @@ func TestRespondToFollowupRetriesInvalidCandidateInValidateText(t *testing.T) {
 	}
 	if d.Candidate != "porter" || m.calls != 2 {
 		t.Fatalf("expected candidate=porter after 2 calls, got %+v calls=%d", d, m.calls)
+	}
+	if !reflect.DeepEqual(m.models, []string{"transport-fast", "repair-director"}) {
+		t.Fatalf("unexpected model route: %v", m.models)
 	}
 }
 

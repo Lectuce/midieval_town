@@ -454,12 +454,23 @@ func endDiscussionTx(
 			if err != nil {
 				return err
 			}
+			// Copy verified transport disclosures alongside the speech that published them.
+			var revision int64
+			err = tx.QueryRowContext(ctx, `SELECT revision FROM repair_needs WHERE world_id=? AND cart_id=? AND payer_npc_id='merchant'`, n.WorldID, transport.AbandonedCartID).Scan(&revision)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
 			messages := []transport.FollowupMessage{}
 			for _, line := range history {
 				if line.Actor == "game_service" {
 					continue
 				}
-				messages = append(messages, transport.FollowupMessage{Actor: line.Actor, Text: line.Speech})
+				msg := transport.FollowupMessage{Actor: line.Actor, Text: line.Speech}
+				limits := disclosedLimits([]DiscussionLine{line}, "repair_need/"+transport.AbandonedCartID+"/merchant", revision, "transport_")
+				if limits.MaxPrice != nil || limits.Deadline != nil {
+					msg.TransportLimits = &limits
+				}
+				messages = append(messages, msg)
 			}
 			if err := transport.EnqueueFollowupTx(ctx, tx, n.WorldID, n.ID, messages); err != nil {
 				return err

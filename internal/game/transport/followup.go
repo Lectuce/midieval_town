@@ -26,9 +26,17 @@ type TransportOffer struct {
 	Activity     string `json:"activity"`
 	NPCRevision  int64  `json:"npc_revision"`
 }
+
+// PublicLimits contains only constraints the payer disclosed for this purpose.
+type PublicLimits struct {
+	MaxPrice *int64     `json:"max_price_coins,omitempty"`
+	Deadline *time.Time `json:"hard_deadline,omitempty"`
+}
+
 type FollowupMessage struct {
-	Actor string `json:"actor"`
-	Text  string `json:"text"`
+	TransportLimits *PublicLimits `json:"transport_limits,omitempty"`
+	Actor           string        `json:"actor"`
+	Text            string        `json:"text"`
 }
 type Followup struct {
 	World         string            `json:"-"`
@@ -321,7 +329,7 @@ func FinishFollowup(ctx context.Context, db *sql.DB, w FollowupWork, d FollowupD
 			if d.Speech == "" || len([]rune(d.Speech)) > 256 {
 				return fmt.Errorf("invalid followup speech")
 			}
-			f.Messages = append(f.Messages, FollowupMessage{w.Actor, d.Speech})
+			f.Messages = append(f.Messages, FollowupMessage{Actor: w.Actor, Text: d.Speech})
 			if d.Candidate != "" {
 				return fmt.Errorf("NPC cannot select another carrier")
 			}
@@ -338,7 +346,7 @@ func FinishFollowup(ctx context.Context, db *sql.DB, w FollowupWork, d FollowupD
 			if d.Speech == "" || len([]rune(d.Speech)) > 256 {
 				return fmt.Errorf("invalid followup speech")
 			}
-			f.Messages = append(f.Messages, FollowupMessage{w.Actor, d.Speech})
+			f.Messages = append(f.Messages, FollowupMessage{Actor: w.Actor, Text: d.Speech})
 			if d.Candidate != "" {
 				return fmt.Errorf("NPC cannot select another carrier")
 			}

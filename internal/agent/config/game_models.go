@@ -108,19 +108,24 @@ func GameEngineConfig(tasks []string, maxTokens int64, maxRounds int, timeout ti
 			Capabilities:         &primCap,
 			FallbackCapabilities: &fbCap,
 		}
-		if task == "negotiation_discussion" {
-			if carrier := strings.TrimSpace(os.Getenv("TRANSPORT_CARRIER_MODEL")); carrier != "" {
-				route := c.Routes[task]
-				// A separate carrier model can truncate before producing its decision.
-				// Prefer any configured fallback, otherwise retry on the discussion route.
-				if route.Fallback == "" && carrier != taskModel {
-					route.Fallback, route.FallbackCapabilities = taskModel, route.Capabilities
-				}
-				cap := capabilitiesForModel(carrier)
-				applyBoolEnv("TRANSPORT_CARRIER_DISABLE_THINKING", &cap.DisableThinking)
-				route.Model, route.Capabilities = carrier, &cap
-				c.Routes["transport_carrier"] = route
+		var routeName, envPrefix string
+		switch task {
+		case "director":
+			routeName, envPrefix = "transport_director", "TRANSPORT_DIRECTOR"
+		case "negotiation_discussion":
+			routeName, envPrefix = "transport_carrier", "TRANSPORT_CARRIER"
+		default:
+			continue
+		}
+		if override := strings.TrimSpace(os.Getenv(envPrefix + "_MODEL")); override != "" {
+			route := c.Routes[task]
+			if route.Fallback == "" && override != taskModel {
+				route.Fallback, route.FallbackCapabilities = taskModel, route.Capabilities
 			}
+			cap := capabilitiesForModel(override)
+			applyBoolEnv(envPrefix+"_DISABLE_THINKING", &cap.DisableThinking)
+			route.Model, route.Capabilities = override, &cap
+			c.Routes[routeName] = route
 		}
 	}
 	if c.Model == "" && len(tasks) > 0 {
