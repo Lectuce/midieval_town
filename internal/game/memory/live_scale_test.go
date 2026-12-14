@@ -328,6 +328,57 @@ func (o *outboxFaultIndex) Search(ctx context.Context, s Scope, v []float32, lim
 	return o.inner.Search(ctx, s, v, limit)
 }
 
+type paceGate struct {
+	minInterval time.Duration
+	mu          sync.Mutex
+	nextAt      time.Time
+}
+
+func (g *paceGate) wait(ctx context.Context) error {
+	if g == nil || g.minInterval <= 0 {
+		return nil
+	}
+	g.mu.Lock()
+	now := time.Now()
+	slot := g.nextAt
+	if slot.Before(now) {
+		slot = now
+	}
+	g.nextAt = slot.Add(g.minInterval)
+	g.mu.Unlock()
+	delay := time.Until(slot)
+	if delay <= 0 {
+		return nil
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+type pacedEmbedder struct {
+	inner Embedder
+	gate  *paceGate
+}
+
+func (p *pacedEmbedder) EmbedMemory(text string, ctx context.Context) ([]float32, error) {
+	if err := p.gate.wait(ctx); err != nil {
+		return nil, err
+	}
+	return p.inner.EmbedMemory(text, ctx)
+}
+
+func (p *pacedEmbedder) EmbedQuery(text string, ctx context.Context) ([]float32, error) {
+	if err := p.gate.wait(ctx); err != nil {
+		return nil, err
+	}
+	return p.inner.EmbedQuery(text, ctx)
+}
+
 type timedEmbedder struct {
 	inner     Embedder
 	mu        sync.Mutex
@@ -449,6 +500,13 @@ func TestLiveMemoryScaleEval(t *testing.T) {
 
 	bgTurns := envIntOrDefault("LIVE_MEMORY_BG_TURNS", 600)
 	workers := envIntOrDefault("LIVE_MEMORY_WORKERS", 8)
+	concurrentWorkers := envIntOrDefault("LIVE_MEMORY_CONCURRENT_WORKERS", 4)
+	minInterval := time.Duration(envIntOrDefault("LIVE_MEMORY_MIN_INTERVAL_MS", 0)) * time.Millisecond
+	rawEmb := svc.Embedder
+	gate := &paceGate{minInterval: minInterval}
+	if minInterval > 0 {
+		svc.Embedder = &pacedEmbedder{inner: rawEmb, gate: gate}
+	}
 
 	// 1. Seed multi-world, multi-player, multi-NPC schema & realistic corpus.
 	if _, err := db.ExecContext(ctx, `
@@ -764,26 +822,40 @@ func TestLiveMemoryScaleEval(t *testing.T) {
 	}
 
 	// Recover all 16 deferred rows into real Qdrant.
-	if _, err := db.ExecContext(ctx, `UPDATE game_memories SET retry_at=0 WHERE indexed_key=''`); err != nil {
-		t.Fatal(err)
-	}
 	svc.Index = realIdx
-	for pass := 0; pass < 3; pass++ {
+	maxRecoveryPasses := 3
+	if minInterval > 0 {
+		maxRecoveryPasses = 8
+	}
+	var outboxRemaining int
+	for pass := 0; pass < maxRecoveryPasses; pass++ {
+		if _, err := db.ExecContext(ctx, `UPDATE game_memories SET retry_at=0 WHERE indexed_key=''`); err != nil {
+			t.Fatal(err)
+		}
 		if err := svc.IndexBatch(ctx); err != nil {
 			t.Fatalf("outbox recovery pass %d: %v", pass, err)
 		}
+		_ = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM game_memories WHERE indexed_key=''`).Scan(&outboxRemaining)
+		if outboxRemaining == 0 {
+			break
+		}
+		if minInterval > 0 {
+			time.Sleep(2 * time.Second)
+		}
 	}
-	var outboxRemaining int
-	_ = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM game_memories WHERE indexed_key=''`).Scan(&outboxRemaining)
 	if outboxRemaining != 0 {
-		t.Fatalf("expected 0 unindexed rows after recovery, got %d", outboxRemaining)
+		t.Fatalf("expected 0 unindexed rows after recovery, got %d (lastErr=%s)", outboxRemaining, svc.LastIndexError)
 	}
 	totalMemories += 16
 
 	// Wrap Embedder and VectorIndex to decompose real wall-clock timings cleanly.
-	tEmb := &timedEmbedder{inner: svc.Embedder, record: true}
+	tEmb := &timedEmbedder{inner: rawEmb, record: true}
 	tIdx := &timedVectorIndex{inner: realIdx, record: true}
-	svc.Embedder = tEmb
+	if minInterval > 0 {
+		svc.Embedder = &pacedEmbedder{inner: tEmb, gate: gate}
+	} else {
+		svc.Embedder = tEmb
+	}
 	svc.Index = tIdx
 
 	blacksmithScope := Scope{WorldID: "w", PlayerID: "player", Kind: "npc", OwnerID: "blacksmith"}
@@ -855,7 +927,7 @@ func TestLiveMemoryScaleEval(t *testing.T) {
 	burstTotalMs := make([]float64, 0, len(liveTargetTopics)*5)
 	burstRecall6 := 0
 	var burstWG sync.WaitGroup
-	for w := 0; w < 4; w++ {
+	for w := 0; w < concurrentWorkers; w++ {
 		burstWG.Add(1)
 		go func() {
 			defer burstWG.Done()
