@@ -463,13 +463,17 @@ func (e *Engine) generate(ctx context.Context, req TurnRequest, baseParams anthr
 				cancel()
 				callCtx, cancel = context.WithTimeout(ctx, e.config.AttemptTimeout)
 			}
-			p := applyCapabilities(baseParams, req, e.capabilitiesForModel(task, name, index == 0))
+			p := applyCapabilities(baseParams, req, e.capabilitiesForModel(task, name, name == route.Model))
 			p.Model = name
 			started := time.Now()
 			var result *anthropic.Message
 			var err error
 			var callbackErr error
-			if req.OnText != nil {
+			plainPrefix := e.config.RepairPrefix != nil && req.OnText == nil && req.StaticSystemPrompt != "" &&
+				len(req.Messages) == 0 && req.Input != "" && len(p.Tools) == 0 && len(p.OutputConfig.Format.Schema) == 0
+			if route.UseArkPrefix && name == route.Model && !plainPrefix {
+				err = errors.New("Ark prefix route requires a configured cache and a single non-streaming plain-text request")
+			} else if req.OnText != nil {
 				stream, ok := e.model.(StreamingModel)
 				if !ok {
 					err = fmt.Errorf("model does not support streaming")
@@ -482,8 +486,7 @@ func (e *Engine) generate(ctx context.Context, req TurnRequest, baseParams anthr
 						return callbackErr
 					})
 				}
-			} else if req.CacheRepairRules && e.config.RepairPrefix != nil && name == route.Model &&
-				len(req.Messages) == 0 && req.Input != "" && len(p.Tools) == 0 && len(p.OutputConfig.Format.Schema) == 0 {
+			} else if (req.CacheRepairRules || route.UseArkPrefix) && name == route.Model && plainPrefix {
 				result, err = e.generateWithRepairPrefix(callCtx, req, p, b)
 			} else {
 				result, err = e.model.Generate(callCtx, p)

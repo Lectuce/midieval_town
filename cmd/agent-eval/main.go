@@ -167,8 +167,9 @@ func makeEngine(db *sql.DB, r *Recorder, task string) (*engine.Engine, error) {
 		return nil, err
 	}
 	cfg.CacheSessionNamespace = r.sessionNamespace
-	if task == "negotiation_discussion" {
-		cfg.RepairPrefix, cfg.ObserveRepairRequest = r.repairPrefix, r.recordRequest
+	if task == "negotiation_discussion" || task == "director" {
+		config.ConfigureArkPrefix(&cfg, r.repairPrefix)
+		cfg.ObserveRepairRequest = r.recordRequest
 	}
 	defs := map[string][]anthropic.ToolUnionParam{task: {}}
 	handlers := map[string]map[string]engine.ToolHandler{task: {}}

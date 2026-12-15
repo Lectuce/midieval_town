@@ -238,15 +238,6 @@ func (c *ArkRepairPrefix) post(ctx context.Context, body arkRequest) (*anthropic
 	if out.Model != "" {
 		m.Model = anthropic.Model(out.Model)
 	}
-	if out.Caching.Type != "" && out.Caching.Type != "enabled" {
-		return nil, errors.New("Ark Responses did not enable requested caching")
-	}
-	switch {
-	case out.Status == "incomplete" && out.Incomplete.Reason == "max_output_tokens":
-		m.StopReason = anthropic.StopReasonMaxTokens
-	case out.Status != "completed":
-		return nil, errors.New("Ark response did not complete")
-	}
 	u := out.Usage
 	if u != nil && u.Input != nil && u.Output != nil && (body.Caching.Prefix || u.Details.Cached != nil) {
 		var read int64
@@ -260,6 +251,19 @@ func (c *ArkRepairPrefix) post(ctx context.Context, body arkRequest) (*anthropic
 		if err = json.Unmarshal(normalized, &m.Usage); err != nil {
 			return nil, err
 		}
+	}
+	if out.Caching.Type != "" && out.Caching.Type != "enabled" {
+		log.Printf("Ark prefix caching mismatch type=%.64q", out.Caching.Type)
+		return m, errors.New("Ark Responses did not enable requested caching")
+	}
+	if out.Status != "completed" {
+		// Record usage returned by the provider even when no business decision can be accepted.
+		log.Printf("Ark prefix incomplete status=%.64q reason=%.64q", out.Status, out.Incomplete.Reason)
+		if out.Status != "incomplete" || (out.Incomplete.Reason != "max_output_tokens" && out.Incomplete.Reason != "max_tokens") {
+			m.StopReason = ""
+			return m, errors.New("Ark response did not complete")
+		}
+		m.StopReason = anthropic.StopReasonMaxTokens
 	}
 	if body.Caching.Prefix {
 		if out.ID == "" || out.Status != "completed" || u == nil || u.Input == nil || *u.Input < 256 || u.Output == nil || *u.Output != 0 {

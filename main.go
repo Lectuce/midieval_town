@@ -210,10 +210,12 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	meetingConfig.RepairPrefix, err = agentconfig.RepairPrefixFromEnv()
+	fixedPrefix, err := agentconfig.RepairPrefixFromEnv()
 	if err != nil {
 		log.Fatal(err)
 	}
+	agentconfig.ConfigureArkPrefix(&meetingConfig, fixedPrefix)
+	agentconfig.ConfigureArkPrefix(&directorConfig, fixedPrefix)
 	for _, c := range []engine.Config{chatConfig, directorConfig, meetingConfig} {
 		for task, route := range c.Routes {
 			log.Printf("model route task=%s primary=%s fallback=%s", task, route.Model, route.Fallback)

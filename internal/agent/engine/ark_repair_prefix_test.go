@@ -101,3 +101,18 @@ func TestRepairPrefixRejectsShortWritesAndPreservesUnknownUsage(t *testing.T) {
 		t.Fatalf("truncation or missing cache usage lost: %v %v", m, err)
 	}
 }
+
+func TestArkUnsuccessfulResponsePreservesReportedUsage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"status":"failed","usage":{"input_tokens":800,"output_tokens":5,"input_tokens_details":{"cached_tokens":400}}}`)
+	}))
+	defer srv.Close()
+	cache, err := NewArkRepairPrefix(srv.URL+"/responses", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := cache.post(context.Background(), arkRequest{PreviousID: "existing"})
+	if err == nil || m == nil || !m.Usage.JSON.InputTokens.Valid() || m.Usage.CacheReadInputTokens != 400 || m.StopReason != "" {
+		t.Fatalf("unexpected usage or completion: %v %v", m, err)
+	}
+}

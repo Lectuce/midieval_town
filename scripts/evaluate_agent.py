@@ -506,8 +506,12 @@ def model_usage(records, prices):
         if price and all(price.get(k) is not None for k in totals):
             cost += sum(u.get(k, 0)*price[k]/1_000_000 for k in totals)
             priced += 1
+    business = [c for c in calls if c.get("ark_prefix_operation") != "create"]
+    business_cache = cache_metrics(business)
     return {"requests": len(calls), "usage_known": known, "usage_unknown": len(calls)-known, **totals,
-            "business_request_cache_hit":cache_metrics([c for c in calls if c.get("ark_prefix_operation") != "create"])["hit"],
+            "business_request_cache_hit": business_cache["hit"],
+            "business_request_usage_unknown": business_cache["usage_unknown"],
+            "business_request_confirmed_hit_fraction": rate(business_cache["hit"]["passed"], len(business)),
             "ark_prefix_creation_requests":sum(c.get("ark_prefix_operation") == "create" for c in calls),
             "requests_by_model": {name:sum(c["model"]==name for c in calls) for name in sorted({c["model"] for c in calls})},
             "provider_reported_cache_hit":rate(sum((c.get("usage") or {}).get("cache_read_input_tokens",0)>0 for c in calls),known),
@@ -654,7 +658,7 @@ def main(argv=None):
     p.add_argument("--output",type=Path)
     p.add_argument("--dataset",type=Path,default=DEFAULT_DATA)
     p.add_argument("--split",choices=["dev","holdout","all"],default="dev")
-    p.add_argument("--kind",choices=sorted(KINDS))
+    p.add_argument("--kind", action="append", choices=sorted(KINDS), help="select one or more kinds (repeat the option)")
     p.add_argument("--case")
     p.add_argument("--repeats",type=int,default=1)
     p.add_argument("--max-requests",type=int,default=100)
@@ -670,7 +674,7 @@ def main(argv=None):
         result=report(a.output,a.reviews,a.baseline,a.online,a.prices)
         return 1 if result["gate"]=="BLOCKED" else (0 if result["gate"]=="PASS_EVALUATED_SCOPE" else 3)
     data=read_json(a.dataset);validate_cases(data)
-    selected=[c for c in data if (a.split=="all" or c["split"]==a.split) and (not a.kind or c["kind"]==a.kind) and (not a.case or c["id"]==a.case)]
+    selected=[c for c in data if (a.split=="all" or c["split"]==a.split) and (not a.kind or c["kind"] in a.kind) and (not a.case or c["id"]==a.case)]
     if not selected:p.error("no selected cases (check --split)")
     if a.mode=="live" and any(c["kind"]!="memory" for c in selected) and not os.getenv("API_KEY"):
         p.error("live mode requires API_KEY in environment; never put it in dataset")
@@ -678,6 +682,9 @@ def main(argv=None):
     out.mkdir(parents=True,exist_ok=False)
     cfg={k:v for k,v in os.environ.items() if k in {"MODEL","FALLBACK_MODEL","NPC_CHAT_MODEL","NPC_CHAT_FALLBACK_MODEL","NPC_DISCUSSION_MODEL","NPC_DISCUSSION_FALLBACK_MODEL","TRANSPORT_CARRIER_MODEL","TRANSPORT_DIRECTOR_MODEL","DIRECTOR_MODEL","DIRECTOR_FALLBACK_MODEL","MODEL_ATTEMPT_TIMEOUT","EMBEDDING_MODEL","GAME_MEMORY_VECTOR_ENABLED"}}
     # Endpoint identity participates in comparison without exposing URLs/tokens.
+    for key in ("ARK_REPAIR_PREFIX_MODEL", "ARK_TRANSPORT_DIRECTOR_PREFIX_MODEL", "ARK_TRANSPORT_PAYER_PREFIX_MODEL", "NPC_LIGHT_MODEL", "NPC_LIGHT_DISABLE_THINKING"):
+        if os.getenv(key, "").strip():
+            cfg[key] = os.environ[key].strip()
     cfg["endpoint_sha256"]=fingerprint({k:os.getenv(k,"") for k in ("BASE_URL","EMBEDDING_BASE_URL")})
     if os.getenv("ARK_REPAIR_RESPONSES_URL", "").strip():
         cfg["ark_repair_responses_endpoint_sha256"] = fingerprint(os.environ["ARK_REPAIR_RESPONSES_URL"].strip())

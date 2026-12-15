@@ -306,6 +306,7 @@ func (a *Agent) RespondToDiscussion(
 		},
 		StaticSystemPrompt: discussionStaticPrompt,
 		CacheRepairRules:   true,
+		ModelRoute:         "repair_discussion",
 		SystemPrompt:       memories,
 		Input:              string(raw),
 		ToolSet:            "negotiation_discussion",

@@ -165,6 +165,8 @@ class EvaluationTests(unittest.TestCase):
         usage = ev.model_usage(sessions, {})
         self.assertEqual(usage["requests"], 3)
         self.assertEqual(usage["business_request_cache_hit"]["rate"], 1)
+        self.assertEqual(usage["business_request_confirmed_hit_fraction"]["rate"], 0.5)
+        self.assertEqual(usage["business_request_usage_unknown"], 1)
         self.assertEqual(usage["provider_reported_cache_hit"]["rate"], 0.5)
 
     def test_online_feedback_missing_not_rejected(self):

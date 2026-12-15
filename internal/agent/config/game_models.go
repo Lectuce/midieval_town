@@ -11,11 +11,48 @@ import (
 )
 
 func RepairPrefixFromEnv() (*engine.ArkRepairPrefix, error) {
+	endpoint := strings.TrimSpace(os.Getenv("ARK_REPAIR_RESPONSES_URL"))
+	if endpoint == "" {
+		for _, k := range []string{"ARK_REPAIR_PREFIX_MODEL", "ARK_TRANSPORT_DIRECTOR_PREFIX_MODEL", "ARK_TRANSPORT_PAYER_PREFIX_MODEL"} {
+			if strings.TrimSpace(os.Getenv(k)) != "" {
+				return nil, fmt.Errorf("%s requires ARK_REPAIR_RESPONSES_URL", k)
+			}
+		}
+	}
 	key := os.Getenv("ARK_RESPONSES_API_KEY")
 	if key == "" {
 		key = API_KEY
 	}
-	return engine.NewArkRepairPrefix(strings.TrimSpace(os.Getenv("ARK_REPAIR_RESPONSES_URL")), key)
+	return engine.NewArkRepairPrefix(endpoint, key)
+}
+
+// ConfigureArkPrefix keeps the versioned Responses model separate from the
+// Messages route used on fallback. Only these single-step JSON turns opt in.
+func ConfigureArkPrefix(c *engine.Config, cache *engine.ArkRepairPrefix) {
+	c.RepairPrefix = cache
+	if cache == nil {
+		return
+	}
+	for _, spec := range []struct{ task, name, modelEnv string }{
+		{"negotiation_discussion", "repair_discussion", "ARK_REPAIR_PREFIX_MODEL"},
+		{"negotiation_discussion", "transport_payer", "ARK_TRANSPORT_PAYER_PREFIX_MODEL"},
+		{"director", "transport_director", "ARK_TRANSPORT_DIRECTOR_PREFIX_MODEL"},
+	} {
+		base, ok := c.Routes[spec.task]
+		model := strings.TrimSpace(os.Getenv(spec.modelEnv))
+		if !ok || model == "" {
+			continue
+		}
+		fallback := base
+		if current, ok := c.Routes[spec.name]; ok {
+			fallback = current
+		}
+		c.Routes[spec.name] = engine.ModelRoute{
+			Model: model, UseArkPrefix: true,
+			Capabilities: &engine.ProviderCapabilities{DisableThinking: base.Capabilities.DisableThinking},
+			Fallback:     fallback.Model, FallbackCapabilities: fallback.Capabilities,
+		}
+	}
 }
 
 // EnvMaxTokens reads a positive per-task output token cap from the environment.
@@ -110,6 +147,8 @@ func GameEngineConfig(tasks []string, maxTokens int64, maxRounds int, timeout ti
 		}
 		var routeName, envPrefix string
 		switch task {
+		case "npc":
+			routeName, envPrefix = "npc_light", "NPC_LIGHT"
 		case "director":
 			routeName, envPrefix = "transport_director", "TRANSPORT_DIRECTOR"
 		case "negotiation_discussion":

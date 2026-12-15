@@ -41,6 +41,7 @@ type Config struct {
 }
 
 type ModelRoute struct {
+	UseArkPrefix         bool
 	Model                string
 	Fallback             string
 	Capabilities         *ProviderCapabilities

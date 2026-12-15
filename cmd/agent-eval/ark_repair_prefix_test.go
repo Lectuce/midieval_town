@@ -13,9 +13,76 @@ import (
 	"github.com/anthropics/anthropic-sdk-go"
 )
 
+func TestTransportPrefixAcrossIndependentMeetings(t *testing.T) {
+	t.Setenv("MODEL", "messages-model")
+	t.Setenv("ARK_TRANSPORT_DIRECTOR_PREFIX_MODEL", "native-director")
+	t.Setenv("ARK_TRANSPORT_PAYER_PREFIX_MODEL", "native-payer")
+	creates := map[string]int{}
+	reads := map[string]int{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var b struct {
+			Model    string
+			Input    []struct{ Role, Content string }
+			Previous string `json:"previous_response_id"`
+			Caching  struct{ Prefix bool }
+		}
+		if err := json.NewDecoder(r.Body).Decode(&b); err != nil || len(b.Input) != 1 {
+			t.Error("expected a single static or dynamic input", err)
+			return
+		}
+		if b.Caching.Prefix {
+			creates[b.Model]++
+			if b.Input[0].Role != "system" || json.Valid([]byte(b.Input[0].Content)) || b.Previous != "" {
+				t.Error("unexpected prefix contents")
+			}
+			fmt.Fprintf(w, `{"id":%q,"status":"completed","usage":{"input_tokens":400,"output_tokens":0}}`, b.Model+"-rules")
+			return
+		}
+		reads[b.Model]++
+		var state map[string]any
+		if b.Previous != b.Model+"-rules" || b.Input[0].Role != "user" || json.Unmarshal([]byte(b.Input[0].Content), &state) != nil {
+			t.Error("missing original prefix or current state")
+		}
+		text := `{"action":"contact","reason":"联系现有运力","candidate":"porter"}`
+		switch b.Model {
+		case "native-payer":
+			if state["expected_arrival"] == nil || state["actor"] != "merchant" || state["options"] != nil {
+				t.Error("incorrect payer view")
+			}
+			text = `{"action":"accept","speech":"我同意支付当前运费。"}`
+		case "native-director":
+			if state["options"] == nil || state["own_repair_need"] != nil {
+				t.Error("incorrect director view")
+			}
+		default:
+			t.Errorf("unexpected native model %q", b.Model)
+		}
+		fmt.Fprintf(w, `{"id":"business","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":%q}]}],"usage":{"input_tokens":800,"output_tokens":20,"input_tokens_details":{"cached_tokens":400}}}`, text)
+	}))
+	defer srv.Close()
+	cache, err := engine.NewArkRepairPrefix(srv.URL+"/responses", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		budget := 8
+		r := &Recorder{Model: followupScripted{"followup_normal"}, Remaining: &budget, repairPrefix: cache}
+		result := run(context.Background(), Case{ID: "followup_normal", Kind: "followup", Fixture: "followup_normal"}, r, t.TempDir())
+		if result["error"] != nil || result["after"].(map[string]any)["cargo_warehouse"] != int64(100) {
+			t.Fatalf("transport did not complete: %v", result["error"])
+		}
+	}
+	for _, model := range []string{"native-director", "native-payer"} {
+		if creates[model] != 1 || reads[model] != 2 {
+			t.Fatalf("%s creates=%d reads=%d", model, creates[model], reads[model])
+		}
+	}
+}
+
 // Exercise Agent -> Engine -> native HTTP -> validator -> GameService, across
 // independent fixtures whose engines share only the fixed-prefix store.
 func TestArkPrefixThroughRepairAndRecorder(t *testing.T) {
+	t.Setenv("ARK_REPAIR_PREFIX_MODEL", "")
 	t.Setenv("MODEL", "doubao-test-version")
 	t.Setenv("STRUCTURED_TOOL_CHOICE", "false")
 	t.Setenv("NPC_DISCUSSION_DISABLE_THINKING", "false")

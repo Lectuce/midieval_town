@@ -82,8 +82,10 @@ func (a *Agent) ReplyWithMemories(
 	var staticPrompt, dynamicPrompt string
 	var allowedTools []string
 	var memories string
+	var modelRoute string
 
 	if tier == ChatTierLight {
+		modelRoute = "npc_light"
 		staticPrompt = BuildLightStaticSystemPrompt()
 		dynamicPrompt = BuildLightDynamicSystemPrompt(character, player)
 		allowedTools = []string{"get_agent_id", "get_known_facts"}
@@ -118,6 +120,7 @@ func (a *Agent) ReplyWithMemories(
 		Messages:           history,
 		Input:              req.Message,
 		ToolSet:            "npc",
+		ModelRoute:         modelRoute,
 		AllowedTools:       allowedTools,
 		OnText:             onText,
 	})
