@@ -116,3 +116,37 @@ func TestArkUnsuccessfulResponsePreservesReportedUsage(t *testing.T) {
 		t.Fatalf("unexpected usage or completion: %v %v", m, err)
 	}
 }
+
+func TestArkPrefixLengthStopsPartialDecisionAndUsesFallback(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var b arkRequest
+		if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
+			t.Error(err)
+			return
+		}
+		if b.Caching.Prefix {
+			fmt.Fprint(w, `{"id":"rules","status":"completed","usage":{"input_tokens":400,"output_tokens":0}}`)
+			return
+		}
+		fmt.Fprint(w, `{"status":"incomplete","incomplete_details":{"reason":"length"},"usage":{"input_tokens":800,"output_tokens":1024,"input_tokens_details":{"cached_tokens":400}}}`)
+	}))
+	defer srv.Close()
+	cache, err := NewArkRepairPrefix(srv.URL+"/responses", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := &policyModel{fn: func(context.Context, anthropic.MessageNewParams, func(string) error) (*anthropic.Message, error) {
+		return good(t), nil
+	}}
+	e := policyEngine(t, model, func(c *Config) {
+		c.RepairPrefix = cache
+		c.AttemptTimeout = time.Second
+		c.TurnTimeout = 3 * time.Second
+		c.Routes = map[string]ModelRoute{"transport_payer": {Model: "native", Fallback: "backup", UseArkPrefix: true}}
+	})
+	req := TurnRequest{ToolSet: "npc", ModelRoute: "transport_payer", StaticSystemPrompt: "fixed", Input: "current offer", StructuredOutput: &StructuredOutputSpec{ToolName: "reply"}}
+	got, err := e.RunTurn(context.Background(), req)
+	if err != nil || len(model.calls) != 1 || model.calls[0] != "backup" || got.Text != "你好。" {
+		t.Fatalf("fallback calls=%v result=%+v err=%v", model.calls, got, err)
+	}
+}

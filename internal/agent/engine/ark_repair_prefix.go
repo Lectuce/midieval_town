@@ -259,11 +259,17 @@ func (c *ArkRepairPrefix) post(ctx context.Context, body arkRequest) (*anthropic
 	if out.Status != "completed" {
 		// Record usage returned by the provider even when no business decision can be accepted.
 		log.Printf("Ark prefix incomplete status=%.64q reason=%.64q", out.Status, out.Incomplete.Reason)
-		if out.Status != "incomplete" || (out.Incomplete.Reason != "max_output_tokens" && out.Incomplete.Reason != "max_tokens") {
+		if out.Status != "incomplete" {
 			m.StopReason = ""
 			return m, errors.New("Ark response did not complete")
 		}
-		m.StopReason = anthropic.StopReasonMaxTokens
+		switch out.Incomplete.Reason {
+		case "length", "max_output_tokens", "max_tokens":
+			m.StopReason = anthropic.StopReasonMaxTokens
+		default:
+			m.StopReason = ""
+			return m, errors.New("Ark response did not complete")
+		}
 	}
 	if body.Caching.Prefix {
 		if out.ID == "" || out.Status != "completed" || u == nil || u.Input == nil || *u.Input < 256 || u.Output == nil || *u.Output != 0 {
