@@ -1,272 +1,205 @@
+# 多Agent自主协商与调度引擎
 
-# Cyber Town
+一辆运送铁矿的货车失踪了。玩家可以向商人马丁接下委托，用自己的话向镇民打听线索，找到货车后带回凭证。调查结束后，车怎么修、谁愿意付钱、铁矿怎么运回来，还要由镇上的人商量。
 
-> Agent-Driven Narrative RPG
+项目基于 **Go、Gin、Godot 4.7、SQLite 和 Anthropic Go SDK** 构建。**NPC Agent** 根据角色掌握的信息和自身利益作决定，**导演 Agent** 在跨角色交涉遇到分歧时组织下一次互动，**GameService** 校验并执行交付、扣款、维修和运输。玩家可以在报价卡上邀请双方见面，旁听、插话，也可以离开去做别的事。
 
-一款正在开发中的 AI 单人叙事 RPG。玩家来到一座依赖铁矿贸易的中世纪小镇，通过自由语言与商人、铁匠、守卫和酒馆老板交涉，调查一辆离奇失踪的铁矿货车。
+---
 
-项目的重点不是让大模型“扮演整个世界”，而是让 Agent 成为游戏系统中的受限参与者：NPC Agent 理解玩家表达、维持角色立场并申请合法行动；确定性的 GameService 保存事实、校验规则并执行状态变更；导演 Agent 只在关键事件后规划可验证的后续机会。
-
-## 项目亮点
-
-- **自由语言驱动玩法**：玩家无需从固定选项中选择，可以直接询问、解释、交涉或提出条件。
-- **Agent 与规则分层**：模型负责语言理解和开放式决策，任务、证据、位置与奖励始终由游戏服务裁决。
-- **角色级上下文隔离**：会话按 `WorldID + PlayerID + NPCID` 隔离，NPC 只获得自己的身份与对话历史。
-- **可控的工具调用**：共享 Engine 通过服务端选定的 ToolSet 限制能力，并将不可授权的调用挡在规则边界之外。
-- **流式游戏对话**：Gin 提供 SSE 接口，Godot 客户端可以逐段展示 NPC 回复。
-- **可恢复的权威状态**：SQLite 持久化世界、玩家、NPC、任务、证据和对话；初始化不会覆盖已有存档。
-- **并发与幂等保护**：玩家位置使用版本号做乐观并发控制；对话使用 `request_id` 避免重复模型调用和重复落库。
-
-## 核心玩法
-
-第一版围绕“失踪的铁矿货车”展开：
-
-1. 玩家向商人马丁了解失踪货物并接受调查任务。
-2. 玩家在小镇中移动，与不同 NPC 交谈，拼接各自掌握的信息。
-3. 玩家前往货车现场进行调查，游戏服务根据任务状态、坐标和楼层校验行为。
-4. 找到的证据被写入存档，并在后续对话和任务流程中成为可验证事实。
-5. 领取货物凭证，通过交付按钮完成调查任务并获得一次性奖励。
-6. 向罗兰取得维修报价，转交马丁，或邀请双方会面并旁听自主协商。
-7. 报价与反报价必须绑定合法修法和需求版本，确认与开工再次校验；后续继续补齐导演的具体澄清，让协商影响真实维修结果。
-
-## 架构设计
+## 整体架构
 
 ```mermaid
-flowchart LR
-    Godot[Godot 客户端] -->|HTTP / SSE| API[Gin API]
-    API --> Dialogue[NPC 对话服务]
-    API --> Game[GameService]
-    Dialogue --> Engine[共享 Agent Engine]
-    Engine --> LLM[LLM API]
-    Engine --> Tools[受限工具集]
-    Tools --> Game
-    Dialogue --> DB[(SQLite)]
-    Game --> DB
-    DB -. 协商分歧事件 .-> Director[导演 Agent · 已有基础编排]
-    Director -. 合法计划 .-> Game
+flowchart TB
+    Web["Godot Web 客户端<br/>小镇地图 · 对话 · 报价卡 · 经历"]
+    API["Gin HTTP API<br/>REST · SSE 流式对话"]
+    NPC["NPC Agent<br/>角色对话、报价与自主回应"]
+    Worker["协商后台任务<br/>送达、到场、发言队列与执行检查"]
+    Director["导演 Agent<br/>澄清分歧、请求反报价、联系承运人"]
+    Engine["Agent Engine<br/>任务路由、工具白名单、有限重试"]
+    LLM["模型服务"]
+    Game["GameService 与游戏规则<br/>知识来源、报价版本、物品、资金、游戏时间"]
+    DB[("SQLite 游戏存档")]
+    Memory["经历归档与检索"]
+    Vector[("可选 Embedding + Qdrant")]
+
+    Web <-->|HTTP / SSE| API
+    API -->|玩家对话| NPC
+    API -->|调查、交付、发起邀请| Game
+    Game <--> DB
+    Worker <--> Game
+    Worker <-->|邀请与提议| NPC
+    Worker <-->|公开分歧与后续安排| Director
+    NPC --> Engine
+    Director --> Engine
+    Engine --> LLM
+    Engine -->|NPC 获准使用的工具| Game
+    NPC --> Memory
+    Memory --> DB
+    Memory --> Vector
 ```
 
-### 职责边界
+---
 
-| 模块 | 职责 | 是否拥有最终决定权 |
-| --- | --- | --- |
-| NPC Agent | 理解玩家表达、生成符合人设的回应、申请角色行动 | 否 |
-| 导演 Agent | 根据公开分歧组织澄清、请求反报价或停止，不替角色同意 | 否 |
-| Agent Engine | 执行模型—工具循环，控制轮数、超时和工具权限 | 否 |
-| GameService | 校验位置、任务、证据、物品和状态版本 | 是 |
-| SQLite | 保存可恢复的权威游戏状态与对话记录 | 是 |
+## 核心玩法与界面
 
-这条边界解决了生成式游戏最关键的问题：NPC 可以灵活回应，但不能因为一句台词就凭空创造证据、完成任务或发放奖励。
-
-## 当前进度
-
-更新日期：2026-12-03。以下“已有实现”指本地源码中已有对应入口和逻辑，
-不代表本次已执行完整测试或确认 Linux 正在运行相同版本。
-
-| 能力 | 状态 |
+| 玩法 | 玩家操作与可见结果 |
 | --- | --- |
-| 小镇、玩家与 6 名 NPC 的配置化初始化 | ✅ 已完成 |
-| 玩家坐标、楼层与版本号持久化 | ✅ 已完成 |
-| 共享 Agent Engine 与工具调用循环 | ✅ 已完成 |
-| NPC 人设提示词与独立对话历史 | ✅ 已完成 |
-| 普通 HTTP 对话与 SSE 流式输出 | ✅ 已完成 |
-| 请求幂等、会话串行化与基础限流 | ✅ 已完成 |
-| 货车任务接受、现场范围校验与证据入库 | ✅ 已完成 |
-| Godot 网页对话、调查、背包和报价面板 | 已有实现；部署后需按实际网页验收 |
-| 凭证领取、任务提交、物品校验与一次性奖励 | 已有实现 |
-| NPC 已知事实、委托查询与维修报价工具 | 已有实现；不等于完整出示证据或物品交换系统 |
-| 维修报价取得、转交和双方确认 | 已有实现 |
-| 维修耗材、付款、游戏时间结算及货物装载/运输服务 | 已有规则实现；不等于全部玩法已在客户端接通 |
-| 邀请、NPC 自主回应、会面移动与位置插值 | 已有实现 |
-| 会面发言查询、旁听面板与插话接口 | 已有实现；需结合实际部署验证体验 |
-| 自动报价评估、反报价及有限导演编排 | 已有基础事件链与 PlanDiscussion |
-| 马丁的持久化维修需求、罗兰的合法修法目录 | 已实现，并已绑定首次报价、会面反报价、确认和维修执行 |
-| 报价修法/需求版本与旧存档兼容 | 已实现可重入迁移；旧报价保留但不能静默确认、协商或开工 |
-| 紧凑对话面板 | 已改为对话/委托/维修协商页签、响应式底部面板和内部滚动 |
-| NPC 本人需求/能力、公开条件与问题关联 | 第四步已接通：按角色注入，公开字段由权威数据取值，问题/用途/关联保存在事件载荷中 |
-| 导演具体问题选择、基于新条件的进展判断 | 第五步已接通：公开依据校验、具体问题送达、关联回答、信息版本去重及有限反报价；真实模型与网页连续验收待部署 |
-| 协商协议自动接通维修执行及结果查询 | 第六步已接通：执行授权、原子扣款/耗材、重启补查、游戏时间结算和公开执行回执 |
-| 会面与报价卡的执行结果展示 | 第七步代码已接通：修法、问题/回复关联、待开工/维修中/完成/受阻、游戏时间与重新打开后的状态恢复；本地验收与 Web 导出通过 |
-| 导演游戏价值的连续场景验收 | 待完成，不能以模型调用成功替代 |
-| 玩家与 NPC 长期记忆 | 已接入代码：按所有者保存经历、异步向量索引、普通对话/自主协商检索、玩家“经历 [J]”面板；Qdrant/Embedding 实际服务联调与 Linux 部署待验证 |
-| 模型分级与失败降级 | 已接入代码：按聊天/邀请/协商/导演配置模型、有限重试与备用模型、熔断、流式中断保护、持久化请求防重放及协商失败停止；真实模型质量/成本与 Linux 部署待验证 |
+| **货车调查** | 靠近马丁按 `E` 交谈，在委托页接下调查。到废弃货车旁检查现场、领取货物凭证，再回到马丁身边点击交付，完成任务并领取一次性奖励。 |
+| **自由对话与报价卡** | 向镇民询问线索，或向铁匠罗兰询问维修条件。报价卡列出价格、耗材与工时，玩家可以亲自转交马丁，也可以邀请双方当面商量。 |
+| **NPC 会面** | 两人同意出席且行动条件允许后，马丁前往铁匠铺。会面面板显示谁提出了问题、谁作了回应以及当前报价。关闭面板后，后端仍按剩余轮次推进协商。 |
+| **维修与分批运矿** | 双方确认后，报价卡显示待开工、维修中、完成或受阻原因。维修谈不拢且现场仍有铁矿时，后续提议可以转向分批运输，会面面板显示承运人、预计送达时间和已入库重量。 |
+| **玩家经历** | 按 `J` 翻阅自己的对话、调查发现和会面公开记录。启用向量检索后，可以输入问题查找相关经历。 |
 
-> Godot 客户端源码位于 `frontend/`。Linux 的进程、存档和网页导出包属于部署状态，须单独核对。
-> `agreed` 只表示协议成立；是否开工以会面接口的 `execution` 为准：`pending` 待检查、`repairing` 已开工、`completed` 已完成、`blocked` 执行受阻。实际货车维修完成状态为 `ready`。
-> 旧协议不会自动获得新增执行授权；受阻记录保存原因且不循环重试。现有游戏时钟推进维修，关闭服务期间不自动补算离线时间。
+---
+
+## 核心系统设计
+
+### 1. NPC 对话与工具调用（`internal/npc`、`internal/agent/engine`）
+
+- **角色上下文**按世界、玩家和 NPC 隔离。询问“马丁收到报价了吗”时，角色可以查询自己收到的提议和已知事实。玩家在别处说过的话，需要经过转交或会面送达，才能进入另一名角色的判断依据。
+- **模型与工具循环**按任务选择模型和工具集。普通聊天通过 SSE 逐段返回文本，报价等操作调用后端工具；同一会话串行处理，通过 `request_id` 识别重复提交。模型调用有轮数、超时与重试上限，流式回复已经显示文字后发生中断，客户端保留中断状态，避免拼接另一份回答。[模型路由与降级策略](docs/model-routing-and-fallback.md)
+
+### 2. 维修协商与导演编排（`internal/director`、`internal/game/negotiation`）
+
+马丁有自己的用车时间、期望价格和本次委托的付款上限。罗兰可以在两种修法之间权衡，工时和耗材取自服务端修法目录。即使玩家提出“材料少用一点，今天就修完”，罗兰能给出的新条款仍受下表约束。
+
+| 修法 | 耗材 | 游戏工时 | 可报价范围 |
+| --- | ---: | ---: | ---: |
+| 更换损坏部件 | 3 份 | 60 分钟 | 4–8 枚钱币 |
+| 修整可用旧件 | 2 份 | 120 分钟 | 3–6 枚钱币 |
+
+1. **直接接受。** 报价送达后，NPC 根据本人需求决定是否接受。双方直接确认时跳过导演。
+2. **澄清或反报价。** 出现公开分歧时，导演可以请马丁说明最迟何时用车，或请罗兰根据已公开的条件重报。请求发给指定角色，回答关联原问题。角色可以保留原条件、提出新报价或退出。
+3. **确认或停止。** 新报价重新收集确认。后台按请求和信息版本去重，缺少新条件或达到调用预算时结束协商。玩家无需逐个打开对话来传递每次回应。
+
+### 3. 协议执行与替代运输（`internal/game/repair`、`internal/game/transport`）
+
+- **维修执行。** `agreed` 表示双方已确认条款。后端收到执行授权后，再次检查报价版本、余额、耗材与货车状态，在同一事务中扣款、扣料并创建维修任务。游戏时钟推进至完工时间后，货车状态变为 `ready`。会面接口的 `execution` 单独记录开工与完工结果。
+- **分批运输。** 脚夫每批可运 40 千克，酒馆老板每批可运 20 千克。后端按现场余量计算批数、总费用和总工时，导演依据公开条件选择联系谁或停止。承运人和马丁分别确认当前提议后，后端按游戏时间将每批铁矿计入商人仓库。[运力配置](config/town/transport-options.json)
+
+### 4. 长期记忆与检索（`internal/game/memory`）
+
+SQLite 按存档、世界、玩家和记忆所有者保存有来源的经历。启用 Qdrant 后，后台异步为经历建立向量索引；检索命中后回 SQLite 核对归属并读取正文。向量服务不可用时，NPC 可使用本人近期经历。对话保留原说话者，任务完成、付款和物品交付仍以对应的游戏记录为准。[长期记忆设计](docs/game-long-term-memory.md)
+
+---
+
+## Agent 评测结果
+
+2026-12-15 在版本 `4094249` 上使用豆包与 DeepSeek 分任务运行 28 个用例，每例重复 5 次，覆盖 NPC 对话、维修协商和替代运输。每场使用独立的临时 SQLite 存档。下表统计自动断言通过的场次，维修场景从双方已到场开始。[评测用例](eval/cases.json) · [同组运行脚本](scripts/eval_cache_140.sh)
+
+| 场景 | 自动检查通过 | 检查内容 |
+| --- | ---: | --- |
+| NPC 对话与工具 | 75 / 75 | 闲聊、资源查询、报价创建、知识边界及行动授权 |
+| 维修协商 | 20 / 30 | 自主交涉、常规报价、预算或余额不足、紧迫用车期限 |
+| 替代运输 | 33 / 35 | 导演选择承运人或停止、参与方回应及后续状态 |
+
+该轮独立规则检查通过 **64/64** 项。294 次业务模型请求中，供应商确认 **255 次缓存命中（86.7%）**，分母排除 4 次前缀创建请求。140 场均已运行，12 场未通过自动断言，140 场的发言与决策质量仍待人工复核，综合验收状态为 `BLOCKED`。运行配置、统计口径和报告字段见[评测说明](eval/README.md)。
+
+---
 
 ## 技术栈
 
-长期记忆的配置、数据边界与验收步骤见 [玩家与 NPC 长期记忆接入](docs/game-long-term-memory.md)。
-模型角色配置、预算、错误处理与验收见 [模型分级与降级策略](docs/model-routing-and-fallback.md)。
+| 模块 | 技术选型 |
+| --- | --- |
+| 客户端 | Godot 4.7、GDScript、Web 导出、JavaScript 浏览器流式对话桥接 |
+| 后端与通信 | Go 1.26.5、Gin、REST、Server-Sent Events |
+| Agent | Anthropic Go SDK、自研模型与工具执行循环、按任务路由、可选方舟 Responses 前缀缓存 |
+| 存档与记忆 | SQLite（`modernc.org/sqlite`）、可选 Embedding 服务与 Qdrant |
+| 测试与评测 | Go test、Godot headless、Node.js 流式对话测试、Python 评测器 |
 
-- **客户端**：Godot
-- **服务端**：Go、Gin
-- **Agent**：Anthropic Go SDK、自研模型—工具执行循环
-- **存储**：SQLite（权威状态与会话）
-- **长期记忆**：SQLite 保存有来源的经历，Qdrant 按世界、玩家与角色隔离进行语义检索（可选启用，不承担任务、物品或世界事实判断）
-- **通信**：REST、Server-Sent Events
+---
 
-## 快速开始
+## 本地启动
 
-### 环境要求
+### 1. 启动 Go 后端
 
-- Go `1.26.5`（以 `go.mod` 为准）
-- 一个与 Anthropic Messages API 兼容的模型服务
-
-### 1. 配置模型
-
-当前程序直接读取环境变量，不会自动加载 `.env`：
+在仓库根目录打开 PowerShell，配置支持 Anthropic Messages API 和工具调用的模型服务。程序从当前进程读取环境变量。将示例中的密钥、模型 ID 和服务地址替换为实际值。
 
 ```powershell
-$env:API_KEY = "your-api-key"
-$env:MODEL = "your-model-name"
+$env:API_KEY = '你的 API Key'
+$env:MODEL = '你的模型 ID'
+$env:BASE_URL = 'https://api.anthropic.com'
 
-# 使用兼容服务时再设置
-$env:BASE_URL = "https://your-endpoint.example/v1"
-```
-
-### 2. 启动游戏服务
-
-```powershell
 go run .
 ```
 
-服务默认监听 `http://127.0.0.1:18080`。可通过 `SERVER_ADDR` 覆盖，例如
-`SERVER_ADDR=127.0.0.1:9000 go run .`。首次启动会根据 `config/town/town.json`
-创建 `data/game.db`；后续启动会保留已有存档。
-
-### 3. 验证核心接口
+默认监听 `127.0.0.1:18080`，可通过 `SERVER_ADDR` 修改。首次启动根据 `config/town/` 创建 `data/game.db`，以后启动沿用该存档。在另一个终端查询当前玩家即可检查后端连接。
 
 ```powershell
-# 查询玩家
 Invoke-RestMethod http://127.0.0.1:18080/api/player
-
-# 接受货车调查任务
-Invoke-RestMethod `
-  -Method Post `
-  http://127.0.0.1:18080/api/quests/missing_iron_cart/accept
-
-# 与商人对话
-$body = @{
-  request_id = [guid]::NewGuid().ToString()
-  message = "那辆铁矿货车最后在哪里出现？"
-} | ConvertTo-Json
-
-Invoke-RestMethod `
-  -Method Post `
-  -ContentType "application/json" `
-  -Body $body `
-  http://127.0.0.1:18080/api/npcs/merchant/chat
 ```
 
-流式对话端点为：
+### 2. 运行 Godot Web 客户端
 
-```text
-POST /api/npcs/:npcID/chat/stream
+使用 Godot 4.7.2 和匹配的 Web 导出模板。编辑器可打开 `frontend/project.godot` 查看场景；在线对话与货车调查使用浏览器接口，完整游玩请运行 Web 导出包。
+
+```powershell
+.\scripts\Export-Web.ps1 -GodotExe 'C:\Tools\Godot\godot_console.exe'
 ```
 
-它以 SSE `delta` 事件发送增量文本，并以 `done` 事件返回已经持久化的完整结果。
+将 `-GodotExe` 替换为本机路径。脚本默认在仓库同级的 `cybertown-builds/web-时间戳/` 输出 `town.html`、JS、WASM、PCK 和校验清单。Web 客户端请求同源的 `/api/*`。例如，安装 Caddy 后，在**导出目录**中保存以下 `Caddyfile`，即可同时提供游戏文件并转发 API。
 
-## API 概览
+```caddyfile
+http://localhost:8080 {
+    handle /api/* {
+        reverse_proxy 127.0.0.1:18080
+    }
+    handle {
+        root * .
+        file_server
+    }
+}
+```
 
-| 方法 | 路径 | 用途 |
-| --- | --- | --- |
-| `GET` | `/api/player` | 查询当前玩家状态 |
-| `GET` | `/api/player/memories` | 玩家经历；`q` 语义检索，未提供时按 `before` 游标翻页；不接受其他玩家/NPC 的身份参数 |
-| `PUT` | `/api/player/position` | 保存坐标、楼层和状态版本 |
-| `POST` | `/api/npcs/:npcID/chat` | 获取完整 NPC 回复 |
-| `POST` | `/api/npcs/:npcID/chat/stream` | 以 SSE 获取流式 NPC 回复 |
-| `GET` | `/api/quests/:questID` | 查询任务定义与玩家进度 |
-| `POST` | `/api/quests/:questID/accept` | 接受任务 |
-| `POST` | `/api/investigation-points/abandoned_cart/inspect` | 调查废弃货车并记录证据 |
-| `POST` | `/api/investigation-points/abandoned_cart/claim` | 领取货物凭证 |
-| `GET` | `/api/player/inventory` | 查询背包 |
-| `POST` | `/api/quests/:questID/complete` | 交付凭证并结算奖励 |
-| `GET` | `/api/player/repair-proposals` | 查询玩家取得的报价卡 |
-| `POST` | `/api/npcs/:npcID/repair-proposals/:proposalID/deliver` | 转交报价 |
-| `POST` | `/api/negotiations` | 发起会面邀请 |
-| `GET` | `/api/negotiations/:id` | 查询会面、公开发言和当前报价 |
-| `POST` | `/api/negotiations/:id/messages` | 会面中插话 |
-| `POST` | `/api/negotiations/:id/cancel` | 明确取消会面 |
-| `GET` | `/api/player/negotiations/latest` | 查询最近会面 |
-| `GET` | `/api/npcs/positions` | 查询 NPC 权威位置 |
+在该目录执行 `caddy run --config Caddyfile`，浏览器打开 [本地小镇](http://localhost:8080/town.html)，靠近商人按 `E` 开始调查。
 
-当前接口使用固定的开发身份 `town-1 / player-1`，尚未实现生产级账号与鉴权。
+### 3. 启用向量记忆（可选）
 
-## 项目结构
+默认使用 SQLite 保存和回顾经历。要启用语义检索，先在仓库根目录运行 `docker compose up -d qdrant`，在启动 Go 的终端设置 `GAME_MEMORY_VECTOR_ENABLED=true`、`EMBEDDING_MODEL`、`EMBEDDING_BASE_URL` 和相应密钥，再启动后端。Qdrant 默认使用 gRPC 端口 `6334`。[环境变量与联调步骤](docs/game-long-term-memory.md)
+
+---
+
+## 测试与诊断
+
+从仓库根目录运行。Agent 评测脚本需要 Python 3.10+，会面界面检查需要 Godot。
+
+```powershell
+# Go 规则回归与静态检查
+go test ./...
+go vet ./...
+
+# 浏览器 SSE 解析与会面界面回归
+node --test frontend/verification/web_dialogue_stream.test.cjs
+.\scripts\Test-MeetingUI.ps1 -GodotExe 'C:\Tools\Godot\godot_console.exe'
+
+# 离线评测：执行规则测试与评测器自检
+.\scripts\Evaluate-Agent.ps1
+
+# 真实模型：跑一次报价场景，最多发起 10 次模型请求
+.\scripts\Evaluate-Agent.ps1 -Mode live -Case quote_1 -Repeats 1 -MaxRequests 10
+```
+
+会面界面检查用服务层快照验证提问与回复的对应关系、反报价、执行回执和面板重开。Agent 评测默认将报告写入 `eval-results/<UTC 时间>/`，可在 `summary.json` 查看各场景通过数、模型请求数、延迟和缓存用量，在 `badcases.jsonl` 查看失败用例。[评测指南](eval/README.md)
+
+---
+
+## 目录结构
 
 ```text
 .
-├── main.go                      # 游戏 HTTP 服务及后台任务入口
-├── frontend/                    # Godot 项目和网页交互脚本
-├── config/town/                 # 世界、玩家与 NPC 初始配置
-├── internal/agent/engine/       # 可复用的模型—工具执行核心
-├── internal/game/               # 权威状态、任务、调查与 SQLite 存储
-├── internal/handler/            # HTTP 参数校验与响应映射
-├── internal/npc/                # NPC 提示词、Agent 与对话服务
-├── internal/director/           # 导演计划生成与旧协调事件处理
-├── internal/negotiation/        # 邀请、移动与自主协商后台调度
-├── internal/rouster/            # Gin 路由注册
-└── docs/                        # 开发大纲与早期技术方案
+├── main.go                  服务装配、世界初始化与后台任务
+├── config/town/             小镇角色、会面路线与运输能力
+├── frontend/                Godot 场景、游戏面板、Web 桥接与界面验证
+├── internal/
+│   ├── agent/               模型客户端、执行引擎、路由与调用预算
+│   ├── npc/                 角色上下文、对话、工具与自主回应
+│   ├── director/            维修分歧编排与替代运输提议
+│   ├── negotiation/         邀请、移动、发言与维修执行的后台调度
+│   ├── game/                世界、任务、背包、报价、协商、运输与记忆
+│   ├── handler/             HTTP 请求与响应
+│   └── rouster/             Gin 路由注册
+├── cmd/agent-eval/          使用游戏服务和临时存档的评测入口
+├── eval/                    场景样本、规则清单与评测指南
+├── scripts/                 Web 导出、界面检查与评测脚本
+└── docs/                    记忆检索与模型路由设计
 ```
-
-## 测试
-
-```powershell
-go test ./...
-go vet ./...
-```
-
-Agent Engine 使用假模型覆盖两条关键路径：直接文本回复，以及工具调用后继续生成最终回复。测试不需要真实 API Key。
-
-会面前端专项验收（PowerShell）：
-
-```powershell
-.\scripts\Test-MeetingUI.ps1
-```
-
-该脚本用临时 SQLite 数据库生成真实服务层快照，再由 Godot 检查问题/回复关联、反报价、
-维修各状态、重复快照、旧响应过滤及三种屏幕尺寸。模型决定是预设测试输入，不能代替在线模型验收。
-测试不会读写实际 `data/game.db`。
-
-导出本次完整 Web 包（PowerShell）：
-
-```powershell
-.\scripts\Export-Web.ps1
-```
-
-默认写入项目旁 `cybertown-builds/web-时间戳` 新目录。可用 `-GodotExe` 指定引擎路径。
-脚本先导入再导出，同时检查退出码与脚本错误日志，核对关键脚本是否入包，生成
-`build-info.json` 和 Linux 可直接读取的 LF 格式 `SHA256SUMS`。上传时使用整个新目录，
-不混用不同批次的 HTML、JS、WASM 和 PCK。`verification/`、`tests/` 不包含在发布包中。
-
-## 路线图
-
-1. 已建立马丁需求和两种修法，并将修法/需求版本接入首次报价、反报价、确认和执行。
-2. 已按角色注入本人需求/能力，支持选择公开条件，持久化具体问题、用途及请求关联。
-3. 已接通导演具体问题、公开来源校验、NPC 关联回答、自主反报价与进展去重；领域流程测试通过，未作真实模型演示。
-4. 已接通协议后的确定性开工、重启补查和公开结果查询；扣款/耗材/任务/执行回执原子提交，完工按游戏时间结算。
-5. 第七步代码已完成：会面面板与报价卡展示真实执行结果，支持关联回复、重新打开和旧响应保护；本地前端/领域测试与 Web 导出通过。
-6. **尚待实际验收**：同步 Linux 后端与完整网页包，使用真实模型连续验证直接同意、澄清后反报价、受阻/结束及离开后继续。用户本次要求先完成代码，未部署，不把预设决定的测试当成导演实际选题质量证明。
-
-马丁决定自己的需求和付款偏好，罗兰决定修法与接单条件；玩家无需代填协调目标。
-后续以 [`docs/npc-negotiation-implementation-guide.md`](docs/npc-negotiation-implementation-guide.md)
-中的 **2026-11-09 正式实施基线**为准，按第 12 节实施、第 13～14 节验收。
-这些本地文档和 AGENTS.md 当前被 Git 忽略，普通推送不会自动同步它们。
-
-详细方向见 [`docs/cybertown-development-outline.md`](docs/cybertown-development-outline.md)。早期架构讨论保留在 [`docs/medieval-town-agent-plan.md`](docs/medieval-town-agent-plan.md)，如有冲突，以当前开发大纲和实际代码为准。
-
-## 设计原则
-
-```text
-玩家自由表达
-→ NPC Agent 理解并提出合法行动
-→ GameService 校验、执行并保存真实变化
-→ 重要事件触发导演 Agent
-→ 导演提出可执行的后续计划
-→ GameService 再次校验并落地
-→ 玩家在世界中看到变化
-```
-
-**模型负责可能性，规则负责真实性。**
